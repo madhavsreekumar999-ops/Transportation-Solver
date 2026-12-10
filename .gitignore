@@ -1,0 +1,66 @@
+# --- Instructor-provided inputs and private project records (never commit) ---
+*.vrp
+NOTE.md
+AGENT_RULES.md
+PROBLEM_STATEMENT.md
+MANDATORY_PROJECT_REQUIREMENTS.md
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+.virtualenv/
+virtualenv/
+.conda/
+pyvenv.cfg
+
+# --- Python caches and build artefacts ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# --- Temporary files (incl. Office lock files such as ~$*.md) ---
+~$*
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+tmp/
+temp/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Test logs, results and screenshots ---
+*.log
+logs/
+test_logs/
+results/
+outputs/
+output/
+screenshots/
+*.png.tmp
+
+# --- Secrets and credentials ---
+.env
+.env.*
+*.env
+.streamlit/secrets.toml
+secrets.toml
+credentials*
+*.pem
+*.key
+*.p12
+*.pfx
