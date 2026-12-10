@@ -90,8 +90,23 @@ def kpis(inst, sol, rep, cost_model: CostModel | None = None) -> dict:
     return out
 
 
+def route_key(n_routes: int) -> str:
+    """Colour key for route_map, shown ABOVE the map (not beside it) so the map keeps the full
+    width on every screen. Plain HTML that wraps to the screen width; one swatch per vehicle."""
+    chip = ('<span style="display:inline-flex;align-items:center;gap:4px;margin:0 10px 4px 0;'
+            'font-size:0.8rem;white-space:nowrap">{sym}{label}</span>')
+    items = [chip.format(sym=f'<span style="color:{DEPOT_COLOR};font-size:1rem">&#9733;</span>', label="Depot")]
+    for i in range(1, n_routes + 1):
+        col = PALETTE[(i - 1) % len(PALETTE)]
+        sym = f'<span style="display:inline-block;width:16px;height:4px;border-radius:2px;background:{col}"></span>'
+        items.append(chip.format(sym=sym, label=i))
+    return ('<div style="line-height:1.2"><div style="font-size:0.8rem;color:#555;margin-bottom:4px">'
+            'Map key: route colour by vehicle number</div>'
+            '<div style="display:flex;flex-wrap:wrap">' + "".join(items) + "</div></div>")
+
+
 def route_map(inst, routes, title="", highlight: int | None = None, height=620):
-    """Interactive map: one legend entry per route (click to hide/show)."""
+    """Interactive map, one trace per route. Its colour key is route_key(), shown above the map."""
     fig = go.Figure()
     xy = inst.coords
     for i, r in enumerate(routes, start=1):
@@ -103,7 +118,7 @@ def route_map(inst, routes, title="", highlight: int | None = None, height=620):
         stops = r[1:-1]
         fig.add_trace(go.Scatter(
             x=xs, y=ys, mode="lines+markers+text" if hl else "lines+markers",
-            name=f"Vehicle {i}", legendgroup=f"r{i}",
+            name=f"Vehicle {i}",
             line=dict(color="#D0D0D0" if dim else col, width=4 if hl else (1 if dim else 2)),
             marker=dict(size=9 if hl else 5, color="#D0D0D0" if dim else col),
             text=[""] + [str(k) for k in range(1, len(stops) + 1)] + [""] if hl else None,
@@ -117,7 +132,7 @@ def route_map(inst, routes, title="", highlight: int | None = None, height=620):
                              marker=dict(symbol="star", size=22, color=DEPOT_COLOR, line=dict(width=2, color="white")),
                              hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
     fig.update_layout(title=title, height=height, margin=dict(l=10, r=10, t=40 if title else 10, b=10),
-                      legend=dict(itemclick="toggle", itemdoubleclick="toggleothers", font=dict(size=11)),
+                      showlegend=False,   # the key is shown above the map instead (route_key)
                       plot_bgcolor="white", xaxis=dict(showgrid=True, gridcolor="#EEE", zeroline=False),
                       yaxis=dict(showgrid=True, gridcolor="#EEE", zeroline=False))
     fig.update_yaxes(scaleanchor="x", scaleratio=1)        # equal x and y scale
@@ -239,8 +254,9 @@ with tab_over:
         names = [f"Vehicle {i}" for i in range(1, len(sol.routes) + 1)]
         pick = st.selectbox("Highlight one route (shows its stop order)", ["None"] + names, key="hl_over")
         hl = None if pick == "None" else names.index(pick) + 1
+        st.html(route_key(len(sol.routes)))
         st.plotly_chart(route_map(inst, sol.routes, highlight=hl), width="stretch")
-        st.caption("Tip: click a vehicle in the legend to hide or show it; double-click to show only that vehicle.")
+        st.caption("Tip: hover over a line to see its vehicle; use the box above the map to highlight one route.")
 
 # ----------------------------------------------------------------------------- Routes
 with tab_routes:
@@ -392,10 +408,12 @@ with tab_scen:
         options = ["Benchmark (baseline)"] + [s["spec"].name for s in saved if s["status"] == "feasible"]
         view = st.selectbox("Plan", options, key="view_plan")
         if view == "Benchmark (baseline)":
+            st.html(route_key(len(bsol.routes)))
             st.plotly_chart(route_map(inst, bsol.routes, title="Benchmark plan", height=520), width="stretch")
         else:
             s = next(s for s in saved if s["status"] == "feasible" and s["spec"].name == view)
             r = s["res"]
+            st.html(route_key(len(r.solution.routes)))
             st.plotly_chart(route_map(r.instance, r.solution.routes,
                                       title=f"Scenario: {view} ({s['spec'].describe()}) — estimate", height=520),
                             width="stretch")
