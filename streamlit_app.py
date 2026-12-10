@@ -202,7 +202,12 @@ st.title(f"{inst.name}")
 st.caption(f"{inst.n_customers:,} customers · vehicle capacity {inst.capacity:,} · total demand "
            f"{inst.total_demand:,} · at least {inst.min_vehicles_lb} vehicles needed · file: {upload.name}")
 
-tab_over, tab_routes, tab_scen, tab_method = st.tabs(["Overview", "Routes", "Scenarios", "Method and assumptions"])
+TAB_NAMES = ["Overview", "Routes", "Scenarios", "Method and assumptions"]
+try:
+    # Keep the open tab when an input (e.g. a cost assumption) reruns the page (Streamlit >= 1.68).
+    tab_over, tab_routes, tab_scen, tab_method = st.tabs(TAB_NAMES, key="main_tabs", on_change="rerun")
+except TypeError:  # older Streamlit without stateful tabs
+    tab_over, tab_routes, tab_scen, tab_method = st.tabs(TAB_NAMES)
 
 # ----------------------------------------------------------------------------- Overview
 with tab_over:
