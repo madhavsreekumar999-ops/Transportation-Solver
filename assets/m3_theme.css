@@ -1,0 +1,278 @@
+/* Maddy's Solver: Material Design 3 (m3.material.io) light theme for Streamlit.
+   Static file, loaded once at startup by streamlit_app.py (st.html with a Path).
+   Colours: M3 baseline light scheme (seed #6750A4) as CSS variables for the colour roles,
+   plus one extended "success" colour. Type: Roboto on the M3 type scale.
+   Shapes: 12 px cards, 16 px containers, pill buttons, 8 px chips.
+   Selectors use Streamlit's stable data-testid attributes, plus st-key-* classes that
+   Streamlit derives from the keys we give our own containers. */
+
+@import url("https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap");
+
+:root {
+  /* ---- M3 baseline light scheme: colour roles ---- */
+  --md-sys-color-primary: #6750A4;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-primary-container: #EADDFF;
+  --md-sys-color-on-primary-container: #21005D;
+  --md-sys-color-secondary: #625B71;
+  --md-sys-color-on-secondary: #FFFFFF;
+  --md-sys-color-secondary-container: #E8DEF8;
+  --md-sys-color-on-secondary-container: #1D192B;
+  --md-sys-color-tertiary: #7D5260;
+  --md-sys-color-on-tertiary: #FFFFFF;
+  --md-sys-color-tertiary-container: #FFD8E4;
+  --md-sys-color-on-tertiary-container: #31111D;
+  --md-sys-color-error: #B3261E;
+  --md-sys-color-on-error: #FFFFFF;
+  --md-sys-color-error-container: #F9DEDC;
+  --md-sys-color-on-error-container: #410E0B;
+  --md-sys-color-surface: #FEF7FF;
+  --md-sys-color-on-surface: #1D1B20;
+  --md-sys-color-surface-variant: #E7E0EC;
+  --md-sys-color-on-surface-variant: #49454F;
+  --md-sys-color-surface-container-lowest: #FFFFFF;
+  --md-sys-color-surface-container-low: #F7F2FA;
+  --md-sys-color-surface-container: #F3EDF7;
+  --md-sys-color-surface-container-high: #ECE6F0;
+  --md-sys-color-surface-container-highest: #E6E0E9;
+  --md-sys-color-outline: #79747E;
+  --md-sys-color-outline-variant: #CAC4D0;
+  --md-sys-color-inverse-surface: #322F35;
+  --md-sys-color-inverse-on-surface: #F5EFF7;
+  --md-sys-color-inverse-primary: #D0BCFF;
+  /* ---- Extended colour: success (green, harmonised with the primary) ---- */
+  --md-ext-color-success: #386A20;
+  --md-ext-color-on-success: #FFFFFF;
+  --md-ext-color-success-container: #B8F397;
+  --md-ext-color-on-success-container: #042100;
+
+  /* ---- Shape ---- */
+  --md-shape-chip: 8px;
+  --md-shape-card: 12px;
+  --md-shape-container: 16px;
+  --md-shape-full: 9999px;
+
+  /* ---- Type (M3 type scale, Roboto) ---- */
+  --md-font: "Roboto", "Helvetica Neue", Arial, sans-serif;
+}
+
+/* ===================================================================== base */
+html, body, [data-testid="stApp"] {
+  font-family: var(--md-font);
+  color: var(--md-sys-color-on-surface);
+}
+[data-testid="stApp"] { background: var(--md-sys-color-surface); }
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stMainBlockContainer"] { padding-top: 3.5rem; max-width: 1280px; }   /* clears the Streamlit header */
+
+/* Headline / title / body / label roles */
+h1 { font: 400 32px/40px var(--md-font) !important; letter-spacing: 0 !important; }
+h2 { font: 400 28px/36px var(--md-font) !important; letter-spacing: 0 !important; }
+h3 { font: 400 24px/32px var(--md-font) !important; letter-spacing: 0 !important; }
+h4 { font: 400 22px/28px var(--md-font) !important; letter-spacing: 0 !important; }   /* title-large */
+h5 { font: 500 16px/24px var(--md-font) !important; letter-spacing: .15px !important; } /* title-medium */
+h6 { font: 500 14px/20px var(--md-font) !important; letter-spacing: .1px !important; }  /* title-small */
+[data-testid="stCaptionContainer"] {                                                    /* body-small */
+  font-size: 12px; line-height: 16px; letter-spacing: .4px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+/* ===================================================================== top app bar */
+.st-key-appbar {
+  background: var(--md-sys-color-surface-container);
+  border-radius: var(--md-shape-container);
+  padding: 12px 16px;
+  align-items: center;
+}
+.st-key-appbar [data-testid="stMarkdownContainer"] p {
+  margin: 0; display: flex; align-items: center; gap: 8px;
+  font-size: 22px; line-height: 28px;                 /* title-large, so the icon matches the title */
+}
+.st-key-appbar [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+.st-key-appbar [data-testid="stHtml"] { margin-top: 2px; }
+.st-key-appbar .md-appbar-title {                     /* title-large */
+  font: 400 22px/28px var(--md-font); color: var(--md-sys-color-on-surface);
+}
+.st-key-appbar .md-appbar-sub {                       /* body-medium */
+  font: 400 14px/20px var(--md-font); letter-spacing: .25px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.st-key-appbar [data-testid="stIconMaterial"] { color: var(--md-sys-color-primary); }
+
+/* Mode chip (st.badge): M3 assist chip shape */
+.st-key-modechip .stMarkdownBadge {
+  border-radius: var(--md-shape-chip) !important;
+  height: 32px; padding: 0 12px !important; display: inline-flex; align-items: center; gap: 6px;
+  font: 500 14px/20px var(--md-font) !important; letter-spacing: .1px;
+}
+.st-key-modechip { align-items: flex-end; }
+
+/* ===================================================================== navigation drawer */
+[data-testid="stSidebar"] {
+  background: var(--md-sys-color-surface-container-low);
+  border-right: none;
+  border-radius: 0 var(--md-shape-container) var(--md-shape-container) 0;
+}
+[data-testid="stSidebarContent"] { background: transparent; }
+[data-testid="stSidebar"] h5 {
+  color: var(--md-sys-color-on-surface-variant);
+  font: 500 14px/20px var(--md-font) !important; letter-spacing: .1px !important;
+  margin-top: .5rem;
+}
+.md-drawer-headline { font: 500 16px/24px var(--md-font); letter-spacing: .15px;
+  color: var(--md-sys-color-on-surface); margin-bottom: 2px; }
+
+/* ===================================================================== buttons */
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primaryFormSubmit"],
+[data-testid="stBaseButton-secondary"],
+[data-testid="stBaseButton-secondaryFormSubmit"],
+[data-testid="stBaseButton-tertiary"] {
+  border-radius: var(--md-shape-full) !important;
+  min-height: 40px;
+  padding: 0 24px !important;
+  font: 500 14px/20px var(--md-font) !important; letter-spacing: .1px;
+  box-shadow: none !important;
+}
+/* Filled button (Solve, Run scenario) */
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primaryFormSubmit"] {
+  background: var(--md-sys-color-primary) !important;
+  color: var(--md-sys-color-on-primary) !important;
+  border: none !important;
+}
+[data-testid="stBaseButton-primary"]:hover,
+[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+  box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15) !important;
+  filter: brightness(1.08);
+}
+/* Filled tonal button (downloads, save, other secondary actions) */
+[data-testid="stBaseButton-secondary"],
+[data-testid="stBaseButton-secondaryFormSubmit"] {
+  background: var(--md-sys-color-secondary-container) !important;
+  color: var(--md-sys-color-on-secondary-container) !important;
+  border: none !important;
+}
+[data-testid="stBaseButton-secondary"]:hover,
+[data-testid="stBaseButton-secondaryFormSubmit"]:hover { filter: brightness(.96); }
+[data-testid="stBaseButton-primary"]:disabled,
+[data-testid="stBaseButton-secondary"]:disabled {
+  background: rgba(29,27,32,.12) !important; color: rgba(29,27,32,.38) !important; filter: none;
+}
+/* Text button */
+[data-testid="stBaseButton-tertiary"] { color: var(--md-sys-color-primary) !important; }
+/* Outlined button: the Reset action in the drawer */
+.st-key-reset [data-testid="stBaseButton-secondary"] {
+  background: transparent !important;
+  color: var(--md-sys-color-primary) !important;
+  border: 1px solid var(--md-sys-color-outline) !important;
+}
+:is([data-testid^="stBaseButton"]):focus-visible {
+  outline: 3px solid var(--md-sys-color-primary) !important; outline-offset: 2px;
+}
+
+/* Preset buttons on the Scenarios tab: M3 assist chips (8 px corners, outlined) */
+.st-key-presets [data-testid="stBaseButton-secondary"] {
+  border-radius: var(--md-shape-chip) !important;
+  min-height: 32px; padding: 0 12px !important;
+  background: var(--md-sys-color-surface-container-low) !important;
+  color: var(--md-sys-color-on-surface) !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+}
+
+/* ===================================================================== cards and containers */
+/* KPI = M3 filled card */
+[data-testid="stMetric"] {
+  background: var(--md-sys-color-surface-container-highest);
+  border-radius: var(--md-shape-card);
+  padding: 16px;
+  height: 100%;
+}
+[data-testid="stMetricLabel"] {                       /* label-large */
+  font: 500 14px/20px var(--md-font); letter-spacing: .1px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+[data-testid="stMetricValue"] {                       /* headline-small */
+  font: 400 24px/32px var(--md-font) !important; color: var(--md-sys-color-on-surface);
+}
+
+/* Our own card containers (keys starting with "card"): M3 filled cards */
+[class*="st-key-card"] {
+  background: var(--md-sys-color-surface-container-low);
+  border-radius: var(--md-shape-card);
+  padding: 16px;
+}
+.md-step-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; border-radius: var(--md-shape-full);
+  background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary);
+  font: 500 16px/24px var(--md-font); margin-bottom: 8px;
+}
+.md-card-title { font: 500 16px/24px var(--md-font); letter-spacing: .15px; margin: 0 0 4px 0; }
+.md-card-body { font: 400 14px/20px var(--md-font); letter-spacing: .25px;
+  color: var(--md-sys-color-on-surface-variant); margin: 0; }
+
+/* Containers: forms, bordered containers, expanders, tab panels (16 px) */
+[data-testid="stForm"] {
+  border-radius: var(--md-shape-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+[data-testid="stExpander"] details {
+  border-radius: var(--md-shape-container) !important;
+  border: 1px solid var(--md-sys-color-outline-variant) !important;
+  background: var(--md-sys-color-surface-container-lowest);
+}
+[data-testid="stAlertContainer"] { border-radius: var(--md-shape-card); }
+[data-testid="stPlotlyChart"] {
+  background: var(--md-sys-color-surface-container-lowest);
+  border-radius: var(--md-shape-container);
+}
+[data-testid="stDataFrame"] { border-radius: var(--md-shape-card); overflow: hidden; }
+[data-testid="stFileUploaderDropzone"] {
+  border-radius: var(--md-shape-card);
+  background: var(--md-sys-color-surface-container-highest);
+}
+
+/* File facts line under the app bar */
+.md-facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px 0; }
+.md-fact {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: var(--md-shape-chip);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font: 500 14px/20px var(--md-font); letter-spacing: .1px;
+  color: var(--md-sys-color-on-surface-variant); background: var(--md-sys-color-surface-container-lowest);
+}
+.md-fact b { color: var(--md-sys-color-on-surface); font-weight: 500; }
+
+/* Route colour key above each map */
+.md-key-title { font: 500 12px/16px var(--md-font); letter-spacing: .5px;
+  color: var(--md-sys-color-on-surface-variant); margin-bottom: 4px; }
+.md-key { display: flex; flex-wrap: wrap; }
+.md-key-item { display: inline-flex; align-items: center; gap: 4px; margin: 0 10px 4px 0;
+  font: 400 12px/16px var(--md-font); white-space: nowrap; }
+.md-key-swatch { display: inline-block; width: 16px; height: 4px; border-radius: 2px; }
+.md-key-depot { font-size: 16px; color: var(--md-sys-color-on-surface); }
+
+/* ===================================================================== tabs (M3 primary tabs) */
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+  gap: 4px; border-bottom: 1px solid var(--md-sys-color-surface-variant);
+}
+[data-testid="stTabs"] [data-baseweb="tab"] {
+  font: 500 14px/20px var(--md-font); letter-spacing: .1px;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 0 16px; height: 48px;
+}
+[data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] { color: var(--md-sys-color-primary); }
+[data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+  background: var(--md-sys-color-primary); height: 3px; border-radius: 3px 3px 0 0;
+}
+
+/* ===================================================================== phone width */
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding-left: 12px; padding-right: 12px; }
+  .st-key-appbar { padding: 8px 12px; }
+  .st-key-appbar .md-appbar-title { font-size: 18px; line-height: 24px; }
+  [data-testid="stTabs"] [data-baseweb="tab"] { padding: 0 8px; }
+  [data-testid="stMetricValue"] { font-size: 20px !important; line-height: 28px !important; }
+}

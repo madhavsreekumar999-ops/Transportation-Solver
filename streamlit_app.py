@@ -1,29 +1,70 @@
-"""Vehicle Routing Decision-Support System (CVRP) — Streamlit app.
+"""Maddy's Solver: vehicle routing decision support (CVRP), Streamlit app.
 
 Uploads are processed in memory and kept only in this browser session's
 ``st.session_state``. The solver, its benchmark defaults and the validator live
-in the ``cvrp`` package and are the same code the command line uses.
+in the ``cvrp`` package and are the same code the command line uses. This file
+only handles presentation: layout, wording, colours and charts.
+
+Safety: the only CSS is the static file assets/m3_theme.css. Custom HTML comes
+from fixed templates in this file, and every value placed in it is passed
+through html.escape. Text from the uploaded file is shown only as plain text
+(st.code / escaped HTML), never as raw HTML or Markdown.
 """
 from __future__ import annotations
 
 import hashlib
+import html
+import re
 import threading
 import time
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
+import plotly.io as pio
 import streamlit as st
 
 from cvrp import (DEFAULT_SETTINGS, CostModel, ScenarioSpec, VRPParseError, parse_vrp, precheck,
                   run_scenario, solve, validate_solution)
 
-st.set_page_config(page_title="Route Planner — CVRP Decision Support", page_icon="🚚", layout="wide")
+APP_NAME = "Maddy's Solver"
+st.set_page_config(page_title=f"{APP_NAME} · Route planning", page_icon=":material/local_shipping:",
+                   layout="wide")
+st.html(Path(__file__).parent / "assets" / "m3_theme.css")       # the one static style sheet
 
-PALETTE = ["#4C78A8", "#F58518", "#54A24B", "#E45756", "#72B7B2", "#B279A2", "#FF9DA6", "#9D755D",
-           "#EECA3B", "#79706E", "#2F8F9D", "#D37295", "#8CD17D", "#B6992D", "#499894", "#A0CBE8"]
-DEPOT_COLOR = "#111111"
 BENCH_TL = DEFAULT_SETTINGS["time_limit"]
 BENCH_SEED = DEFAULT_SETTINGS["seed"]
+
+# M3 baseline light colour roles used in charts (same values as assets/m3_theme.css)
+M3 = {"primary": "#6750A4", "secondary": "#625B71", "tertiary": "#7D5260", "on_surface": "#1D1B20",
+      "on_surface_variant": "#49454F", "outline_variant": "#CAC4D0", "surface_variant": "#E7E0EC",
+      "grid": "#ECE6F0", "success": "#386A20", "error": "#B3261E"}
+# 20 distinguishable route colours (Kelly's colours of maximum contrast, white and black left out)
+ROUTE_COLORS = ["#0067A5", "#F38400", "#008856", "#BE0032", "#875692", "#882D17", "#E68FAC", "#2B3D26",
+                "#F6A600", "#604E97", "#8DB600", "#E25822", "#A1CAF1", "#B3446C", "#654522", "#C2B280",
+                "#DCD300", "#848482", "#F99379", "#1E1E1E"]
+DEPOT_COLOR = M3["on_surface"]
+DIM_COLOR = M3["outline_variant"]
+
+# One Plotly template for every chart: Roboto, light gridlines, the route colours.
+pio.templates["m3"] = go.layout.Template(layout=dict(
+    font=dict(family="Roboto, Arial, sans-serif", size=13, color=M3["on_surface"]),
+    title=dict(font=dict(family="Roboto, Arial, sans-serif", size=16, color=M3["on_surface"]), x=0, xanchor="left"),
+    colorway=ROUTE_COLORS, paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
+    xaxis=dict(automargin=True, showgrid=True, gridcolor=M3["grid"], zeroline=False, linecolor=M3["outline_variant"],
+               tickfont=dict(color=M3["on_surface_variant"])),
+    yaxis=dict(automargin=True, showgrid=True, gridcolor=M3["grid"], zeroline=False, linecolor=M3["outline_variant"],
+               tickfont=dict(color=M3["on_surface_variant"])),
+    hoverlabel=dict(font=dict(family="Roboto, Arial, sans-serif", size=13), bgcolor="#322F35",
+                    font_color="#F5EFF7", bordercolor="#322F35"),
+    legend=dict(font=dict(size=12)),
+))
+pio.templates.default = "m3"
+
+
+def show_chart(fig, key=None):
+    """All charts go through here: theme=None keeps our M3 template (not Streamlit's chart theme)."""
+    st.plotly_chart(fig, width="stretch", theme=None, key=key)
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -37,13 +78,25 @@ def fmt_pct(x, signed=False) -> str:
     return f"{x:+.1f}%" if signed else f"{x:.1f}%"
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>~$:])")
+
+
+def md_escape(text: str) -> str:
+    """Make user-typed text (e.g. a scenario name) safe to place inside Markdown."""
+    return _MD_SPECIAL.sub(r"\\\1", str(text))
+
+
+def esc(x) -> str:
+    return html.escape(str(x), quote=True)
+
+
 def run_with_progress(fn, time_limit: float, label: str):
     """Run ``fn`` (a solver call) in a worker thread and show a time-based progress bar.
 
-    The bar reflects elapsed time against the run's time limit (the solver always
-    stops at its limit). The main thread only wakes every 0.25 s, so the solver is
-    not measurably slowed. A live best distance would need a callback inside the
-    solver, so it is not shown.
+    The bar shows elapsed and remaining time against the run's time limit (the solver always
+    stops at its limit). The main thread only wakes every 0.25 s, so the solver is not
+    measurably slowed. A live best distance would need a callback inside the solver, so it is
+    not shown.
     """
     box: dict = {}
 
@@ -59,8 +112,9 @@ def run_with_progress(fn, time_limit: float, label: str):
     th.start()
     while th.is_alive():
         el = time.perf_counter() - t0
+        left = max(time_limit - el, 0.0)
         bar.progress(min(el / max(time_limit, 1e-9), 1.0),
-                     text=f"{label} — {el:,.0f} s of {time_limit:,.0f} s")
+                     text=f"{label}: {el:,.0f} s elapsed, about {left:,.0f} s left (limit {time_limit:,.0f} s)")
         time.sleep(0.25)
     th.join()
     bar.empty()
@@ -73,7 +127,7 @@ def route_rows(inst, sol, rep):
     rows = []
     for i, (r, chk) in enumerate(zip(sol.routes, rep.routes), start=1):
         util = 100.0 * chk.load / inst.capacity
-        flag = "Near full (>95%)" if util > 95 else ("Under-used (<50%)" if util < 50 else "")
+        flag = "▲ Near full (over 95%)" if util > 95 else ("▼ Under-used (under 50%)" if util < 50 else "OK")
         rows.append({"Vehicle": i, "Stops": chk.customers, "Distance": chk.distance, "Load": chk.load,
                      "Capacity": inst.capacity, "Utilization %": round(util, 1), "Flag": flag,
                      "Visit sequence": " → ".join(map(str, r))})
@@ -90,51 +144,66 @@ def kpis(inst, sol, rep, cost_model: CostModel | None = None) -> dict:
     return out
 
 
-def route_key(n_routes: int) -> str:
-    """Colour key for route_map, shown ABOVE the map (not beside it) so the map keeps the full
-    width on every screen. Plain HTML that wraps to the screen width; one swatch per vehicle."""
-    chip = ('<span style="display:inline-flex;align-items:center;gap:4px;margin:0 10px 4px 0;'
-            'font-size:0.8rem;white-space:nowrap">{sym}{label}</span>')
-    items = [chip.format(sym=f'<span style="color:{DEPOT_COLOR};font-size:1rem">&#9733;</span>', label="Depot")]
+def route_color(i: int) -> str:
+    return ROUTE_COLORS[(i - 1) % len(ROUTE_COLORS)]
+
+
+# ----------------------------------------------------------------------------- fixed HTML templates
+def route_key_html(n_routes: int, highlight: int | None = None) -> str:
+    """Colour key shown ABOVE a route map (the map keeps the full width). Integers only."""
+    items = ['<span class="md-key-item"><span class="md-key-depot">&#9733;</span>Depot</span>']
     for i in range(1, n_routes + 1):
-        col = PALETTE[(i - 1) % len(PALETTE)]
-        sym = f'<span style="display:inline-block;width:16px;height:4px;border-radius:2px;background:{col}"></span>'
-        items.append(chip.format(sym=sym, label=i))
-    return ('<div style="line-height:1.2"><div style="font-size:0.8rem;color:#555;margin-bottom:4px">'
-            'Map key: route colour by vehicle number</div>'
-            '<div style="display:flex;flex-wrap:wrap">' + "".join(items) + "</div></div>")
+        col = M3["primary"] if highlight == i else (DIM_COLOR if highlight else route_color(i))
+        items.append(f'<span class="md-key-item"><span class="md-key-swatch" style="background:{esc(col)}">'
+                     f'</span>{int(i)}</span>')
+    title = ("Map key: route colour by vehicle number" if highlight is None
+             else f"Map key: vehicle {int(highlight)} is highlighted in purple; other routes are grey")
+    return f'<div class="md-key-title">{esc(title)}</div><div class="md-key">{"".join(items)}</div>'
 
 
+def facts_html(facts: list[tuple[str, str]]) -> str:
+    """A row of outlined chips with file facts. Every label and value is escaped."""
+    return '<div class="md-facts">' + "".join(
+        f'<span class="md-fact">{esc(k)} <b>{esc(v)}</b></span>' for k, v in facts) + "</div>"
+
+
+def step_card_html(num: int, title: str, body: str) -> str:
+    return (f'<div class="md-step-num">{int(num)}</div><p class="md-card-title">{esc(title)}</p>'
+            f'<p class="md-card-body">{esc(body)}</p>')
+
+
+# ----------------------------------------------------------------------------- charts
 def route_map(inst, routes, title="", highlight: int | None = None, height=620):
-    """Interactive map, one trace per route. Its colour key is route_key(), shown above the map."""
+    """Interactive map, one trace per route, equal x and y scale. The highlighted route is drawn
+    in the primary colour on top; the others turn grey. The colour key is route_key_html()."""
     fig = go.Figure()
     xy = inst.coords
-    for i, r in enumerate(routes, start=1):
+    order = [i for i in range(1, len(routes) + 1) if i != highlight] + ([highlight] if highlight else [])
+    for i in order:
+        r = routes[i - 1]
         xs = [xy[n][0] for n in r]
         ys = [xy[n][1] for n in r]
-        col = PALETTE[(i - 1) % len(PALETTE)]
         dim = highlight is not None and highlight != i
         hl = highlight == i
+        col = M3["primary"] if hl else (DIM_COLOR if dim else route_color(i))
         stops = r[1:-1]
         fig.add_trace(go.Scatter(
             x=xs, y=ys, mode="lines+markers+text" if hl else "lines+markers",
             name=f"Vehicle {i}",
-            line=dict(color="#D0D0D0" if dim else col, width=4 if hl else (1 if dim else 2)),
-            marker=dict(size=9 if hl else 5, color="#D0D0D0" if dim else col),
+            line=dict(color=col, width=4 if hl else (1 if dim else 2)),
+            marker=dict(size=9 if hl else 5, color=col),
             text=[""] + [str(k) for k in range(1, len(stops) + 1)] + [""] if hl else None,
-            textposition="top center", textfont=dict(size=11, color="#000"),
+            textposition="top center", textfont=dict(size=12, color=M3["on_surface"]),
             customdata=[[n, inst.demands[n]] for n in r],
             hovertemplate=f"Vehicle {i}<br>node %{{customdata[0]}} · demand %{{customdata[1]}}<extra></extra>",
-            opacity=0.35 if dim else 1.0,
+            opacity=0.6 if dim else 1.0,
         ))
     dx, dy = xy[inst.depot]
     fig.add_trace(go.Scatter(x=[dx], y=[dy], mode="markers", name="Depot",
                              marker=dict(symbol="star", size=22, color=DEPOT_COLOR, line=dict(width=2, color="white")),
                              hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
-    fig.update_layout(title=title, height=height, margin=dict(l=10, r=10, t=40 if title else 10, b=10),
-                      showlegend=False,   # the key is shown above the map instead (route_key)
-                      plot_bgcolor="white", xaxis=dict(showgrid=True, gridcolor="#EEE", zeroline=False),
-                      yaxis=dict(showgrid=True, gridcolor="#EEE", zeroline=False))
+    fig.update_layout(title=title or None, height=height, margin=dict(l=10, r=10, t=40 if title else 10, b=10),
+                      showlegend=False)
     fig.update_yaxes(scaleanchor="x", scaleratio=1)        # equal x and y scale
     return fig
 
@@ -144,133 +213,280 @@ def customers_map(inst):
     cs = inst.customers
     fig.add_trace(go.Scatter(x=[inst.coords[c][0] for c in cs], y=[inst.coords[c][1] for c in cs],
                              mode="markers", name="Customers",
-                             marker=dict(size=6, color=PALETTE[0], opacity=0.8),
+                             marker=dict(size=6, color=M3["primary"], opacity=0.75),
                              customdata=[[c, inst.demands[c]] for c in cs],
                              hovertemplate="node %{customdata[0]} · demand %{customdata[1]}<extra></extra>"))
     dx, dy = inst.coords[inst.depot]
     fig.add_trace(go.Scatter(x=[dx], y=[dy], mode="markers", name="Depot",
-                             marker=dict(symbol="star", size=22, color=DEPOT_COLOR, line=dict(width=2, color="white"))))
-    fig.update_layout(height=560, margin=dict(l=10, r=10, t=10, b=10), plot_bgcolor="white",
-                      xaxis=dict(gridcolor="#EEE"), yaxis=dict(gridcolor="#EEE"))
+                             marker=dict(symbol="star", size=22, color=DEPOT_COLOR, line=dict(width=2, color="white")),
+                             hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
+    fig.update_layout(height=560, margin=dict(l=10, r=10, t=10, b=10),
+                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom"))
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
     return fig
 
 
-# ----------------------------------------------------------------------------- sidebar
-ss = st.session_state
-with st.sidebar:
-    st.title("🚚 Route Planner")
-    st.caption("Plan delivery routes from one depot with limited vehicle capacity.")
-    upload = st.file_uploader("1 · Upload a problem file", type=None,
-                              help="A standard CVRP file in TSPLIB format (usually .vrp). Any file name works. "
-                                   "The file is read in memory for your session only and is not stored.")
-    st.subheader("2 · Run settings")
-    st.markdown(f"**Benchmark run** · time limit **{BENCH_TL:.0f} s** · random seed **{BENCH_SEED}** · "
-                "original capacity · unlimited identical vehicles")
-    run_clicked = st.button("Plan routes (benchmark)", type="primary", width="stretch",
-                            disabled=upload is None)
-    st.caption("Benchmark settings are fixed so results are comparable. "
-               "Use the **Scenarios** tab to explore other conditions.")
+# ----------------------------------------------------------------------------- plain-language errors
+def explain_parse_error(detail: str) -> tuple[str, str]:
+    """Turn a parser message into (what is wrong, what to do next) for a non-technical user."""
+    d = detail.lower()
+    if "empty" in d:
+        return ("The file is empty.", "Choose the .vrp file again; it may not have saved or downloaded fully.")
+    if "only cvrp" in d or "edge_weight_type" in d or "not supported" in d:
+        return ("This file describes a kind of routing problem this tool does not handle.",
+                "Use a capacitated vehicle routing file (TYPE: CVRP) with straight-line distances "
+                "(EDGE_WEIGHT_TYPE: EUC_2D) and one depot.")
+    if "missing" in d:
+        return ("A required part of the file is missing.",
+                "Check that the file has DIMENSION, CAPACITY, EDGE_WEIGHT_TYPE, NODE_COORD_SECTION, "
+                "DEMAND_SECTION and DEPOT_SECTION (ending with -1). Re-export the file from its source if needed.")
+    if "duplicate" in d or "appears more than once" in d:
+        return ("Something in the file is listed twice.", "Remove the repeated line or section, then upload again.")
+    if "depot" in d:
+        return ("The depot is not set up correctly.",
+                "The DEPOT_SECTION must name one location from the coordinate list, end with -1, "
+                "and the depot's demand must be 0.")
+    if "demand" in d or "capacity" in d:
+        return ("A demand or capacity value is not usable.",
+                "Demands must be whole numbers of 0 or more, and the vehicle capacity a positive whole number.")
+    if "not a number" in d or "integer" in d or "finite" in d:
+        return ("A value in the file is not a valid number.", "Correct the value on the line shown below, then upload again.")
+    return ("The file is not in the expected route-problem format.",
+            "Upload a TSPLIB CVRP text file (usually ending in .vrp). See 'What a compatible file contains'.")
 
-# ----------------------------------------------------------------------------- empty state
+
+def show_error(title: str, what: str, todo: str, detail: str | None = None):
+    st.error(f"**{title}**  \n{what}  \n**What to do:** {todo}", icon=":material/error:")
+    if detail:
+        st.caption("Technical detail from the file check (shown as plain text):")
+        st.code(detail, language=None, wrap_lines=True)
+
+
+# ----------------------------------------------------------------------------- session reset
+ss = st.session_state
+
+
+def reset_session():
+    """Clear everything this browser session holds, including the uploaded file."""
+    n = ss.get("upload_nonce", 0) + 1
+    ss.clear()
+    ss["upload_nonce"] = n          # a new key empties the file uploader
+
+
+def load_upload(upload):
+    """Read a newly uploaded file once per session (in memory). A new file resets this session's results."""
+    if upload is None:
+        return
+    data = upload.getvalue()
+    digest = hashlib.sha256(data).hexdigest()
+    if ss.get("digest") != digest:
+        nonce = ss.get("upload_nonce", 0)
+        ss.clear()
+        ss["upload_nonce"], ss["digest"] = nonce, digest
+        try:
+            ss["instance"], ss["error"] = parse_vrp(data), None
+        except VRPParseError as exc:
+            ss["instance"], ss["error"] = None, str(exc)
+        ss["saved"] = []
+
+
+# ----------------------------------------------------------------------------- navigation drawer
+with st.sidebar:
+    st.html('<div class="md-drawer-headline">Plan delivery routes</div>')
+    st.caption("From one depot, with vehicles of limited capacity.")
+    st.markdown("##### 1 · Upload a problem file")
+    upload = st.file_uploader("Problem file (.vrp)", type=None, key=f"upload_{ss.get('upload_nonce', 0)}",
+                              help="A TSPLIB CVRP text file, usually ending in .vrp. Read in memory for this "
+                                   "browser session only; never saved.")
+    load_upload(upload)
+    file_ok = upload is not None and not ss.get("error")
+    st.markdown("##### 2 · Solve")
+    st.caption(f"Benchmark settings: {BENCH_TL:.0f} s time limit · random seed {BENCH_SEED} · original "
+               "capacity · unlimited identical vehicles. Fixed, so results are comparable.")
+    run_clicked = st.button("Solve (benchmark)", type="primary", icon=":material/play_arrow:",
+                            width="stretch", disabled=not file_ok,
+                            help=f"Builds the shortest-distance plan within {BENCH_TL:.0f} seconds.")
+    st.markdown("##### 3 · Explore the results")
+    st.caption("Use the tabs: Overview, Routes, Scenarios, Method.")
+    st.divider()
+    with st.container(key="reset"):
+        st.button("Reset: clear file and results", icon=":material/restart_alt:", width="stretch",
+                  on_click=reset_session,
+                  help="Removes the uploaded file, the plan and all saved scenarios from this session.")
+
+# ----------------------------------------------------------------------------- top app bar
+with st.container(key="appbar", horizontal=True, vertical_alignment="center", gap="small"):
+    with st.container(gap=None):
+        st.markdown(f":material/local_shipping: <span class='md-appbar-title'>{esc(APP_NAME)}</span>",
+                    unsafe_allow_html=True)
+        st.html('<span class="md-appbar-sub">Delivery route planning for capacity-limited vehicles '
+                'from one depot</span>')
+    chip_slot = st.container(key="modechip", width="content")
+
+
+def show_mode_chip(scenario_mode: bool):
+    with chip_slot:
+        if scenario_mode:
+            st.badge("Scenario mode", icon=":material/science:", color="orange")
+        else:
+            st.badge("Benchmark mode", icon=":material/verified:", color="violet")
+
+
+# ----------------------------------------------------------------------------- first-run screen
 if upload is None:
-    st.header("Welcome")
-    st.markdown(
-        "This tool builds delivery routes that **serve every customer exactly once**, never overload a vehicle, "
-        "and keep the **total travel distance** as low as possible.\n\n"
-        "**How to start**\n"
-        "1. Upload a problem file in the sidebar (TSPLIB CVRP format).\n"
-        "2. Click **Plan routes (benchmark)**. A run takes about 30 seconds.\n"
-        "3. Review the **Overview** and **Routes** tabs, then try what-if questions in **Scenarios**.")
-    st.info("No file uploaded yet. Your data stays in this browser session only.")
+    show_mode_chip(False)
+    st.markdown("#### Get started in three steps")
+    steps = [("Upload a .vrp file", "Open the side panel (on a phone, tap » at the top left) and choose a "
+                                    "route-problem file."),
+             ("Solve", f"Click Solve (benchmark). The tool searches for {BENCH_TL:.0f} seconds and keeps the "
+                       "shortest plan it finds."),
+             ("Explore the results", "See the summary and map, check each vehicle's route, and test what-if "
+                                     "scenarios against the benchmark.")]
+    cols = st.columns(3)
+    for i, (t, b) in enumerate(steps, start=1):
+        with cols[i - 1], st.container(key=f"card_step{i}"):
+            st.html(step_card_html(i, t, b))
+    c1, c2 = st.columns(2)
+    with c1, st.container(key="card_file"):
+        st.markdown("###### :material/description: What a compatible file contains")
+        st.markdown(
+            "A plain-text **TSPLIB CVRP** file (usually `.vrp`) with:\n"
+            "- `TYPE : CVRP`, `DIMENSION` (number of locations) and `CAPACITY` (what one vehicle carries)\n"
+            "- `EDGE_WEIGHT_TYPE : EUC_2D` (straight-line distances between coordinates)\n"
+            "- `NODE_COORD_SECTION`: one line per location, *id x y*\n"
+            "- `DEMAND_SECTION`: one line per location, *id demand* (the depot's demand is 0)\n"
+            "- `DEPOT_SECTION`: the depot's id, then `-1`")
+    with c2, st.container(key="card_privacy"):
+        st.markdown("###### :material/lock: Privacy")
+        st.markdown(
+            "- Your file is sent to the server running this app and **read in memory for your browser "
+            "session only**. It is not saved to disk, not shared with other users and not used for anything else.\n"
+            "- **Reset** in the side panel, or closing the tab, clears the file and all results.\n"
+            "- The page loads the Roboto font from Google Fonts; no file data is sent with that request.")
     st.stop()
 
-data = upload.getvalue()
-digest = hashlib.sha256(data).hexdigest()
-if ss.get("digest") != digest:                     # new file: reset this session's results
-    ss.clear()
-    ss["digest"] = digest
-    try:
-        ss["instance"], ss["error"] = parse_vrp(data), None
-    except VRPParseError as exc:
-        ss["instance"], ss["error"] = None, str(exc)
-    ss["saved"] = []
-
 if ss.get("error"):
-    st.error(f"**{upload.name}** could not be read: {ss['error']}")
+    show_mode_chip(False)
+    what, todo = explain_parse_error(ss["error"])
+    show_error("This file could not be read", what, todo, detail=ss["error"])
+    st.caption("Nothing from this file was kept. Choose another file in the side panel, or press Reset.")
     st.stop()
 
 inst = ss["instance"]
 
 if run_clicked:
     try:
-        sol = run_with_progress(lambda: solve(inst), BENCH_TL, "Planning routes (benchmark)")
+        sol = run_with_progress(lambda: solve(inst), BENCH_TL, "Solving (benchmark)")
         rep = validate_solution(inst, sol.routes, sol.total_distance)
         sol.feasible = rep.feasible
         ss["bench"] = (sol, rep)
     except Exception as exc:
-        st.error(f"The run failed: {exc}")
+        show_error("The solve did not finish", "Something went wrong while planning the routes.",
+                   "Press Solve again. If it keeps failing, press Reset and upload the file again.",
+                   detail=f"{type(exc).__name__}: {exc}")
 
 bench = ss.get("bench")
 
-st.title(f"{inst.name}")
-st.caption(f"{inst.n_customers:,} customers · vehicle capacity {inst.capacity:,} · total demand "
-           f"{inst.total_demand:,} · at least {inst.min_vehicles_lb} vehicles needed · file: {upload.name}")
+st.html(facts_html([("Problem", inst.name), ("File", upload.name), ("Customers", f"{inst.n_customers:,}"),
+                    ("Vehicle capacity", f"{inst.capacity:,}"), ("Total demand", f"{inst.total_demand:,}"),
+                    ("Fewest vehicles possible", f"{inst.min_vehicles_lb:,}")]))
+st.caption("Distances are in the coordinate units of the file. The file does not state a physical unit "
+           "(such as km), so read them as map units.")
 
-TAB_NAMES = ["Overview", "Routes", "Scenarios", "Method and assumptions"]
+TAB_NAMES = [":material/dashboard: Overview", ":material/route: Routes", ":material/science: Scenarios",
+             ":material/menu_book: Method"]
 try:
     # Keep the open tab when an input (e.g. a cost assumption) reruns the page (Streamlit >= 1.68).
     tab_over, tab_routes, tab_scen, tab_method = st.tabs(TAB_NAMES, key="main_tabs", on_change="rerun")
 except TypeError:  # older Streamlit without stateful tabs
     tab_over, tab_routes, tab_scen, tab_method = st.tabs(TAB_NAMES)
+show_mode_chip(bool(getattr(tab_scen, "open", False)))
+
+NO_PLAN = "No plan yet. Click **Solve (benchmark)** in the side panel (on a phone, tap » first)."
 
 # ----------------------------------------------------------------------------- Overview
 with tab_over:
     if bench is None:
-        st.info("Click **Plan routes (benchmark)** in the sidebar to build a routing plan. "
-                "Below are the depot (★) and the customers.")
-        st.plotly_chart(customers_map(inst), width="stretch")
+        st.info(NO_PLAN + " Below are the depot (★) and the customers.", icon=":material/info:")
+        show_chart(customers_map(inst), key="map_customers")
     else:
         sol, rep = bench
         k = kpis(inst, sol, rep)
         if rep.feasible:
-            st.success(f"**{k['vehicles']} vehicles** serve all {inst.n_customers:,} customers with a total distance of "
-                       f"**{fmt_int(k['distance'])} units**; on average vehicles are **{k['util']:.0f}% full**, "
-                       "and the plan passed every feasibility check.")
+            st.success(f"**{k['vehicles']} vehicles** serve all {inst.n_customers:,} customers with a total "
+                       f"distance of **{fmt_int(k['distance'])} map units**. The fewest vehicles that could carry "
+                       f"this demand is {inst.min_vehicles_lb}; on average the vehicles are **{k['util']:.0f}% "
+                       "full**, and the plan passed every feasibility check.", icon=":material/check_circle:")
         else:
-            st.error("The plan did **not** pass the feasibility check: " +
-                     "; ".join(v.message for v in rep.violations[:3]))
+            st.error("**The plan did not pass the feasibility check**, so it must not be used: " +
+                     "; ".join(v.message for v in rep.violations[:3]), icon=":material/error:")
         c = st.columns(3) + st.columns(2)          # two rows: readable on laptops and phones
-        c[0].metric("Total distance", f"{fmt_int(k['distance'])}",
-                    help="Sum of all route lengths in map units, depot legs included. Each leg is rounded to a whole number.")
+        c[0].metric("Total distance (map units)", fmt_int(k["distance"]),
+                    help="All route lengths added up, trips to and from the depot included.")
         c[1].metric("Vehicles used", f"{k['vehicles']}",
-                    help=f"Number of routes. At least {inst.min_vehicles_lb} are needed to carry the total demand.")
+                    help=f"One vehicle per route. At least {inst.min_vehicles_lb} are needed for the total demand.")
         c[2].metric("Average fill", fmt_pct(k["util"]),
-                    help="Total demand divided by the capacity of the vehicles used.")
-        c[3].metric("Feasible", "Yes" if rep.feasible else "No",
-                    help="Checked independently: every customer once, no overloaded vehicle, routes start and end at the depot, distance recomputed.")
+                    help="Total demand ÷ total capacity of the vehicles used.")
+        c[3].metric("Feasible", "✓ Yes" if rep.feasible else "✗ No",
+                    help="Independent check: every customer served once, no vehicle overloaded, "
+                         "all routes start and end at the depot.")
         c[4].metric("Run time", f"{sol.elapsed_time:,.1f} s",
-                    help=f"Optimization time, limit {BENCH_TL:.0f} s. The best plan was found after {sol.time_to_best:,.1f} s.")
-        names = [f"Vehicle {i}" for i in range(1, len(sol.routes) + 1)]
-        pick = st.selectbox("Highlight one route (shows its stop order)", ["None"] + names, key="hl_over")
-        hl = None if pick == "None" else names.index(pick) + 1
-        st.html(route_key(len(sol.routes)))
-        st.plotly_chart(route_map(inst, sol.routes, highlight=hl), width="stretch")
-        st.caption("Tip: hover over a line to see its vehicle; use the box above the map to highlight one route.")
+                    help=f"Limit {BENCH_TL:.0f} s. The best plan was found after {sol.time_to_best:,.1f} s.")
+        st.markdown("###### Map of all routes")
+        st.html(route_key_html(len(sol.routes)))
+        show_chart(route_map(inst, sol.routes), key="map_overview")
+        st.caption("Hover over a line to see its vehicle. To highlight one vehicle and list its stops, use the "
+                   "Routes tab.")
+        with st.expander("Glossary", icon=":material/menu_book:"):
+            st.markdown(
+                "- **Capacity utilization (fill):** how much of a vehicle's capacity its deliveries use. "
+                "100% means the vehicle is full.\n"
+                f"- **Lower bound:** the fewest vehicles that could carry the total demand "
+                f"(total demand ÷ capacity, rounded up); here {inst.min_vehicles_lb}. A plan cannot use fewer.\n"
+                "- **Feasibility:** a plan is feasible when every customer is served exactly once, no vehicle "
+                "carries more than its capacity, and every route starts and ends at the depot.\n"
+                f"- **Benchmark mode:** the fixed standard run ({BENCH_TL:.0f} s, seed {BENCH_SEED}, original data, "
+                "unlimited identical vehicles), so results can be compared fairly. Scenarios are separate.")
 
 # ----------------------------------------------------------------------------- Routes
 with tab_routes:
     if bench is None:
-        st.info("No plan yet. Click **Plan routes (benchmark)** in the sidebar.")
+        st.info(NO_PLAN, icon=":material/info:")
     else:
         sol, rep = bench
         df = route_rows(inst, sol, rep)
-        st.markdown(f"**{len(df)} routes.** Click a column header to sort. "
-                    "Rows in **amber** are near full (above 95%); rows in **blue** are under-used (below 50%).")
+        labels = ["All routes (none highlighted)"] + [
+            f"Vehicle {v}: {s} stops, {u:.0f}% full"
+            for v, s, u in zip(df["Vehicle"], df["Stops"], df["Utilization %"])]
+        pick = st.selectbox("Choose a vehicle to highlight on the map and list its stops", labels,
+                            key="route_pick")
+        hl = None if pick == labels[0] else labels.index(pick)
+        st.html(route_key_html(len(sol.routes), highlight=hl))
+        show_chart(route_map(inst, sol.routes, highlight=hl), key="map_routes")
+        if hl is not None:
+            r = sol.routes[hl - 1]
+            stops = r[1:-1]
+            load = 0
+            seq = []
+            for n_, node in enumerate(stops, start=1):
+                load += inst.demands[node]
+                seq.append({"Stop": n_, "Customer (node ID)": node, "Demand": inst.demands[node],
+                            "Delivered so far": load})
+            chk = rep.routes[hl - 1]
+            st.markdown(f"###### Stop order for vehicle {hl}")
+            st.caption(f"Starts and ends at the depot (node {inst.depot}). {len(stops)} stops, load "
+                       f"{chk.load:,} of {inst.capacity:,}, distance {chk.distance:,} map units.")
+            st.dataframe(pd.DataFrame(seq), hide_index=True, width="stretch", height=min(38 + 35 * len(seq), 360))
+
+        st.markdown("###### All routes")
+        n_full = int((df["Utilization %"] > 95).sum())
+        n_low = int((df["Utilization %"] < 50).sum())
+        st.caption(f"{len(df)} routes · {n_full} near full (▲ over 95%) · {n_low} under-used (▼ under 50%). "
+                   "Click a column header to sort.")
 
         def shade(row):
             u = row["Utilization %"]
-            colr = "background-color: #FFF4D6" if u > 95 else ("background-color: #E3EEFA" if u < 50 else "")
+            colr = ("background-color: #FFD8E4" if u > 95 else ("background-color: #EADDFF" if u < 50 else ""))
             return [colr] * len(row)
 
         st.dataframe(
@@ -279,52 +495,112 @@ with tab_routes:
             column_config={
                 "Utilization %": st.column_config.ProgressColumn("Utilization", min_value=0, max_value=100,
                                                                  format="%.1f%%", help="Load ÷ capacity"),
-                "Distance": st.column_config.NumberColumn("Distance (units)"),
+                "Distance": st.column_config.NumberColumn("Distance (map units)"),
+                "Flag": st.column_config.TextColumn("Flag", help="▲ over 95% full · ▼ under 50% full"),
                 "Visit sequence": st.column_config.TextColumn("Visit sequence (node IDs, depot first and last)",
                                                               width="large"),
             })
-        st.download_button("Download routes (CSV)", df.to_csv(index=False).encode(),
-                           file_name=f"{inst.name}_benchmark_routes.csv", mime="text/csv")
+        st.download_button("Download route list (CSV, one row per vehicle)", df.to_csv(index=False).encode(),
+                           file_name=f"{inst.name}_benchmark_routes.csv", mime="text/csv",
+                           icon=":material/download:")
 
 # ----------------------------------------------------------------------------- Scenarios
+PRESETS = {
+    "smaller": ("Smaller vehicles", -10.0, 0.0, False),
+    "peak": ("Demand peak", 0.0, 10.0, False),
+    "fleet": ("Fleet cap", 0.0, 0.0, True),
+    "clear": (None, 0.0, 0.0, False),
+}
+
+
+def apply_preset(which: str, lb: int):
+    """Fill the scenario inputs (runs before the page is redrawn). It does not run anything."""
+    name, cap, dem, use_fleet = PRESETS[which]
+    n = len(ss.get("saved", [])) + 1
+    ss["sc_name"] = f"{name} ({n})" if name else f"Scenario {n}"
+    ss["sc_cap"], ss["sc_dem"], ss["sc_usefleet"] = cap, dem, use_fleet
+    ss["sc_fleet"] = int(lb)
+
+
+def save_last():
+    ss["saved"].append(ss["last"])
+    ss["last"] = None
+    ss["sc_name"] = f"Scenario {len(ss['saved']) + 1}"
+
+
+def fmt_delta_pct(v):
+    if v is None or pd.isna(v):
+        return "—"
+    return "● 0.0%" if v == 0 else ("▼ " if v < 0 else "▲ ") + fmt_pct(v, True)
+
+
+def fmt_delta_int(v):
+    if v is None or pd.isna(v):
+        return "—"
+    return "● 0" if v == 0 else ("▼ " if v < 0 else "▲ ") + f"{int(v):+d}"
+
+
 with tab_scen:
-    st.warning("**Scenario results are estimates from the solver, not guarantees.** They are always labelled as "
-               "scenarios and kept separate from the benchmark plan.")
-    st.markdown("##### Cost assumptions")
+    st.warning("**Scenario results are solver estimates, not guarantees.** They are labelled as scenarios and "
+               "kept separate from the benchmark plan.", icon=":material/science:")
+    st.markdown("###### Cost assumptions")
     cc = st.columns(2)
     fixed = cc[0].number_input("Fixed cost per vehicle used", min_value=0.0, value=float(ss.get("fixed", 0.0)),
-                               step=10.0, help="Your assumption, e.g. daily cost of one vehicle and driver.")
-    perd = cc[1].number_input("Cost per distance unit", min_value=0.0, value=float(ss.get("perd", 1.0)),
+                               step=10.0, help="Your assumption, e.g. the daily cost of one vehicle and driver.")
+    perd = cc[1].number_input("Cost per map unit of distance", min_value=0.0, value=float(ss.get("perd", 1.0)),
                               step=0.1, help="Your assumption, e.g. fuel and wear per map unit.")
     ss["fixed"], ss["perd"] = fixed, perd
     cm = CostModel(fixed, perd)
     st.caption("Costs only re-price a plan; routes are still optimised for distance.")
 
-    st.markdown("##### New scenario")
+    st.markdown("###### New scenario")
+    st.caption("Start from a preset (it only fills in the inputs), adjust if needed, then click Run scenario.")
+    lb = int(inst.min_vehicles_lb)
+    with st.container(key="presets", horizontal=True, gap="small"):
+        st.button("Smaller vehicles (−10% capacity)", icon=":material/local_shipping:",
+                  on_click=apply_preset, args=("smaller", lb))
+        st.button("Demand peak (+10% demand)", icon=":material/trending_up:", on_click=apply_preset, args=("peak", lb))
+        st.button(f"Fleet cap ({lb} vehicles, the minimum)", icon=":material/garage:",
+                  on_click=apply_preset, args=("fleet", lb))
+        st.button("Clear inputs", icon=":material/backspace:", on_click=apply_preset, args=("clear", lb))
+    ss.setdefault("sc_name", f"Scenario {len(ss.get('saved', [])) + 1}")
+    ss.setdefault("sc_cap", 0.0)
+    ss.setdefault("sc_dem", 0.0)
+    ss.setdefault("sc_usefleet", False)
+    ss.setdefault("sc_fleet", lb)
     with st.form("scenario_form"):
         f = st.columns(4)
-        name = f[0].text_input("Name", value=f"Scenario {len(ss.get('saved', [])) + 1}")
-        cap_pct = f[1].number_input("Vehicle capacity change (%)", value=0.0, step=5.0,
+        name = f[0].text_input("Name", key="sc_name")
+        cap_pct = f[1].number_input("Vehicle capacity change (%)", step=5.0, key="sc_cap",
                                     help="−10 means vehicles carry 10% less. New capacity is rounded down.")
-        dem_pct = f[2].number_input("Demand change, all customers (%)", value=0.0, step=5.0,
+        dem_pct = f[2].number_input("Demand change, all customers (%)", step=5.0, key="sc_dem",
                                     help="+10 means every customer orders 10% more (rounded to whole units).")
-        use_fleet = f[3].checkbox("Limit fleet size")
-        fleet = f[3].number_input("Maximum vehicles", min_value=0, value=int(inst.min_vehicles_lb), step=1)
-        tl = st.slider("Time limit for this scenario (s)", 5, 30, 30, step=5)
-        go_run = st.form_submit_button("Check and run scenario", type="primary")
+        use_fleet = f[3].checkbox("Limit fleet size", key="sc_usefleet")
+        fleet = f[3].number_input("Maximum vehicles", min_value=0, step=1, key="sc_fleet")
+        tl = st.slider("Time limit for this scenario (s)", 5, 30, 30, step=5, key="sc_tl",
+                       help="Up to 30 s, the project's limit for any optimization run.")
+        go_run = st.form_submit_button("Run scenario", type="primary", icon=":material/play_arrow:")
 
     if go_run:
         spec = ScenarioSpec(name or "Scenario", cap_pct, dem_pct, int(fleet) if use_fleet else None)
         pc = precheck(inst, spec)
         if pc["status"] == "invalid":
-            st.error("Invalid input: " + " ".join(pc["messages"]))
+            show_error("These scenario inputs cannot be used", " ".join(pc["messages"]),
+                       "Change the input named above (for example a capacity change above −100%) and run again.")
             ss["last"] = None
         elif pc["status"] == "proven_infeasible":
-            st.error("**Proven infeasible — no plan can exist under these conditions.** " + " ".join(pc["messages"]))
+            show_error("No plan can exist under these conditions (proven infeasible)", " ".join(pc["messages"]),
+                       "Allow more vehicles, more capacity or less demand, then run again.")
             ss["last"] = {"spec": spec, "status": "proven_infeasible", "messages": pc["messages"]}
         else:
-            res = run_with_progress(lambda: run_scenario(inst, spec, time_limit=tl), tl, f"Running {spec.name}")
-            ss["last"] = {"spec": spec, "status": res.status, "messages": res.messages, "res": res}
+            try:
+                res = run_with_progress(lambda: run_scenario(inst, spec, time_limit=tl), tl,
+                                        f"Running scenario '{spec.name}'")
+                ss["last"] = {"spec": spec, "status": res.status, "messages": res.messages, "res": res}
+            except Exception as exc:
+                show_error("The scenario run did not finish", "Something went wrong while planning the routes.",
+                           "Run the scenario again. If it keeps failing, press Reset.",
+                           detail=f"{type(exc).__name__}: {exc}")
 
     last = ss.get("last")
     if last:
@@ -332,50 +608,52 @@ with tab_scen:
         if last["status"] == "feasible":
             res = last["res"]
             k = kpis(res.instance, res.solution, res.report, cm)
-            st.success(f"**{spec.name}** ({spec.describe()}): feasible plan with **{k['vehicles']} vehicles**, "
-                       f"distance **{fmt_int(k['distance'])}**, average fill **{k['util']:.0f}%**, "
-                       f"run time {res.solution.elapsed_time:,.1f} s. *(Scenario estimate)*")
+            st.success(f"**Scenario estimate · {md_escape(spec.name)}** ({spec.describe()}): feasible plan with "
+                       f"**{k['vehicles']} vehicles**, distance **{fmt_int(k['distance'])} map units**, average "
+                       f"fill **{k['util']:.0f}%**, run time {res.solution.elapsed_time:,.1f} s.",
+                       icon=":material/check_circle:")
         elif last["status"] == "not_found":
-            st.warning(f"**{spec.name}**: " + " ".join(last["messages"]))
-        if st.button("Save this scenario for comparison"):
-            ss["saved"].append(last)
-            ss["last"] = None
-            st.rerun()
+            st.warning(f"**{md_escape(spec.name)}:** " + " ".join(last["messages"]) +
+                       " This is not proof that no plan exists; try a longer time limit (up to 30 s) or looser "
+                       "conditions.", icon=":material/help:")
+        st.button("Save this scenario for comparison", icon=":material/bookmark_add:", on_click=save_last)
 
-    st.markdown("##### Compare with the benchmark")
+    st.markdown("###### Compare with the benchmark")
     saved = ss.get("saved", [])
     if bench is None:
-        st.info("Run the benchmark first (sidebar) to compare scenarios against it.")
+        st.info("Solve the benchmark first (side panel) to compare scenarios against it.", icon=":material/info:")
     elif not saved:
-        st.info("No saved scenarios yet.")
+        st.info("No saved scenarios yet. Run a scenario, then click **Save this scenario for comparison**.",
+                icon=":material/info:")
     else:
         bsol, brep = bench
         bk = kpis(inst, bsol, brep, cm)
         rows = [{"Name": "Benchmark (baseline)", "Type": "Benchmark", "Conditions": "original data",
-                 "Status": "Feasible" if brep.feasible else "Infeasible", "Distance": bk["distance"],
+                 "Status": "✓ Feasible" if brep.feasible else "✗ Infeasible", "Distance": bk["distance"],
                  "Vehicles": bk["vehicles"], "Avg fill %": bk["util"], "Cost": bk["cost"],
                  "Δ Distance %": 0.0, "Δ Vehicles": 0, "Δ Cost %": 0.0}]
         for s in saved:
             sp = s["spec"]
-            row = {"Name": sp.name, "Type": "Scenario", "Conditions": sp.describe()}
+            row = {"Name": sp.name, "Type": "Scenario (estimate)", "Conditions": sp.describe()}
             if s["status"] == "feasible":
                 r = s["res"]
                 k = kpis(r.instance, r.solution, r.report, cm)
-                row.update({"Status": "Feasible", "Distance": k["distance"], "Vehicles": k["vehicles"],
+                row.update({"Status": "✓ Feasible", "Distance": k["distance"], "Vehicles": k["vehicles"],
                             "Avg fill %": k["util"], "Cost": k["cost"],
                             "Δ Distance %": 100 * (k["distance"] - bk["distance"]) / bk["distance"],
                             "Δ Vehicles": k["vehicles"] - bk["vehicles"],
                             "Δ Cost %": 100 * (k["cost"] - bk["cost"]) / bk["cost"] if bk["cost"] else None})
             else:
-                row.update({"Status": "Proven infeasible" if s["status"] == "proven_infeasible"
-                            else "Not found in time limit"})
+                row.update({"Status": "✗ Proven infeasible" if s["status"] == "proven_infeasible"
+                            else "? Not found in time limit"})
             rows.append(row)
         cmp = pd.DataFrame(rows)
 
         def color_delta(v):
             if v is None or pd.isna(v) or v == 0:
                 return ""
-            return "color: #1B7F3B; font-weight: 600" if v < 0 else "color: #B42318; font-weight: 600"
+            return (f"color: {M3['success']}; font-weight: 600" if v < 0
+                    else f"color: {M3['error']}; font-weight: 600")
 
         st.dataframe(
             cmp.style.map(color_delta, subset=["Δ Distance %", "Δ Vehicles", "Δ Cost %"]).format(
@@ -383,41 +661,47 @@ with tab_scen:
                  "Vehicles": lambda v: fmt_int(v) if pd.notna(v) else "—",
                  "Avg fill %": lambda v: fmt_pct(v) if pd.notna(v) else "—",
                  "Cost": lambda v: f"{v:,.0f}" if pd.notna(v) else "—",
-                 "Δ Distance %": lambda v: fmt_pct(v, True) if pd.notna(v) else "—",
-                 "Δ Vehicles": lambda v: f"{int(v):+d}" if pd.notna(v) else "—",
-                 "Δ Cost %": lambda v: fmt_pct(v, True) if pd.notna(v) else "—"}),
-            hide_index=True, width="stretch")
-        st.caption("Green = lower than the benchmark, red = higher. Costs use the assumptions above. "
-                   "All scenario figures are solver estimates, not guarantees.")
+                 "Δ Distance %": fmt_delta_pct, "Δ Vehicles": fmt_delta_int, "Δ Cost %": fmt_delta_pct}),
+            hide_index=True, width="stretch",
+            column_order=["Name", "Status", "Distance", "Δ Distance %", "Vehicles", "Δ Vehicles", "Cost",
+                          "Δ Cost %", "Avg fill %", "Type", "Conditions"],
+            column_config={"Distance": st.column_config.Column("Distance (map units)")})
+        st.caption("Changes versus the benchmark: ▼ green = lower, ▲ red = higher, ● = no change. Costs use the "
+                   "assumptions above. All scenario figures are solver estimates, not guarantees.")
 
-        feas = cmp[(cmp["Type"] == "Scenario") & (cmp["Status"] == "Feasible")]
+        feas = cmp[(cmp["Type"] != "Benchmark") & (cmp["Status"] == "✓ Feasible")]
         if len(feas):
             fig = go.Figure()
-            for col, colr in [("Δ Distance %", "#4C78A8"), ("Δ Cost %", "#F58518")]:
+            for col, colr in [("Δ Distance %", M3["primary"]), ("Δ Cost %", M3["tertiary"])]:
                 fig.add_trace(go.Bar(name=col.replace("Δ ", "Change in ").replace(" %", " (%)"),
-                                     x=feas["Name"], y=feas[col], marker_color=colr))
-            fig.add_trace(go.Bar(name="Change in vehicles (%)", x=feas["Name"],
-                                 y=100 * feas["Δ Vehicles"] / bk["vehicles"], marker_color="#54A24B"))
+                                     x=feas["Name"].map(esc), y=feas[col], marker_color=colr))
+            fig.add_trace(go.Bar(name="Change in vehicles (%)", x=feas["Name"].map(esc),
+                                 y=100 * feas["Δ Vehicles"] / bk["vehicles"], marker_color=M3["secondary"]))
             fig.update_layout(barmode="group", height=360, yaxis_title="Change vs benchmark (%)",
-                              margin=dict(l=10, r=10, t=30, b=10), plot_bgcolor="white",
-                              title="Scenarios compared with the benchmark")
-            fig.add_hline(y=0, line_color="#888")
-            st.plotly_chart(fig, width="stretch")
+                              margin=dict(l=10, r=10, t=40, b=10),
+                              title="Change vs benchmark (estimates)",
+                              legend=dict(orientation="h", x=0, y=-0.15, yanchor="top"))
+            fig.add_hline(y=0, line_color=M3["on_surface_variant"])
+            show_chart(fig, key="chart_compare")
 
-        st.markdown("##### View a plan on the map")
+        st.markdown("###### View a plan on the map")
         options = ["Benchmark (baseline)"] + [s["spec"].name for s in saved if s["status"] == "feasible"]
         view = st.selectbox("Plan", options, key="view_plan")
         if view == "Benchmark (baseline)":
-            st.html(route_key(len(bsol.routes)))
-            st.plotly_chart(route_map(inst, bsol.routes, title="Benchmark plan", height=520), width="stretch")
+            st.html(route_key_html(len(bsol.routes)))
+            show_chart(route_map(inst, bsol.routes, title="Benchmark plan", height=520), key="map_scen_bench")
         else:
             s = next(s for s in saved if s["status"] == "feasible" and s["spec"].name == view)
             r = s["res"]
-            st.html(route_key(len(r.solution.routes)))
-            st.plotly_chart(route_map(r.instance, r.solution.routes,
-                                      title=f"Scenario: {view} ({s['spec'].describe()}) — estimate", height=520),
-                            width="stretch")
-        if st.button("Clear saved scenarios"):
+            st.html(route_key_html(len(r.solution.routes)))
+            show_chart(route_map(r.instance, r.solution.routes,
+                                 title=f"Scenario estimate: {esc(view)} ({esc(s['spec'].describe())})", height=520),
+                       key="map_scen")
+        cdl, cclr = st.columns(2)
+        cdl.download_button("Download comparison table (CSV)", cmp.to_csv(index=False).encode(),
+                            file_name=f"{inst.name}_scenario_comparison.csv", mime="text/csv",
+                            icon=":material/download:")
+        if cclr.button("Clear saved scenarios", icon=":material/delete:"):
             ss["saved"] = []
             st.rerun()
 
@@ -429,6 +713,8 @@ with tab_method:
   vehicle carries more than its capacity. All routes start and end at the depot.
 - **Distance:** straight-line distance between map coordinates, with **each leg rounded to the nearest whole
   number** (TSPLIB EUC_2D rule), summed over all legs including the trips to and from the depot.
+- **Units:** distances are in the coordinate units of the uploaded file. TSPLIB files do not state a physical
+  unit, so the app calls them map units.
 
 #### How the plan is built
 1. **Starting plan:** Clarke–Wright *savings* (joins customers whose combined trip saves the most distance).
@@ -458,7 +744,7 @@ with tab_method:
 - Costs = fixed cost × vehicles + cost per unit × distance, using **your** assumptions; routes are optimised for
   distance, not cost.
 
-#### Limits
+#### Limits and privacy
 - Scenario and benchmark results are solver estimates, not guaranteed optima.
-- Uploaded files are kept in memory for your browser session only and are not stored.
+- Uploaded files are kept in memory for your browser session only and are not stored. **Reset** clears them.
 """)

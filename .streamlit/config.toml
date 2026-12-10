@@ -1,11 +1,40 @@
 # Theme only. No secrets in this file.
+# Material Design 3 baseline light scheme (seed #6750A4), mapped to Streamlit theme settings.
+# The same colour roles are defined as CSS variables in assets/m3_theme.css.
 [theme]
 base = "light"
-primaryColor = "#2F6FB0"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F3F6FA"
-textColor = "#1F2933"
-font = "sans serif"
+primaryColor = "#6750A4"                 # primary
+backgroundColor = "#FEF7FF"              # surface
+secondaryBackgroundColor = "#ECE6F0"     # surface-container-high (input fields)
+textColor = "#1D1B20"                    # on-surface
+linkColor = "#6750A4"                    # primary
+borderColor = "#CAC4D0"                  # outline-variant
+dataframeBorderColor = "#E7E0EC"         # surface-variant
+dataframeHeaderBackgroundColor = "#F3EDF7"  # surface-container
+dataframeHeaderTextColor = "#49454F"     # on-surface-variant
+redColor = "#B3261E"                     # error
+redBackgroundColor = "#F9DEDC"           # error-container
+redTextColor = "#8C1D18"                 # error, darker for text contrast
+greenColor = "#386A20"                   # extended success
+greenBackgroundColor = "#B8F397"         # extended success-container
+greenTextColor = "#042100"               # extended on-success-container
+violetColor = "#6750A4"                  # primary
+violetBackgroundColor = "#EADDFF"        # primary-container
+violetTextColor = "#21005D"              # on-primary-container
+font = "Roboto:https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"
+headingFont = "Roboto"
+baseFontSize = 16                        # body-large
+headingFontSizes = ["32px", "28px", "24px", "22px", "16px", "14px"]   # M3 headline-l/m/s, title-l/m/s
+headingFontWeights = [400, 400, 400, 400, 500, 500]
+baseRadius = "12px"                      # cards
+buttonRadius = "full"                    # pill-shaped buttons
+showWidgetBorder = false
+showSidebarBorder = false
+chartCategoricalColors = ["#0067A5", "#F38400", "#008856", "#BE0032", "#875692", "#882D17", "#E68FAC", "#2B3D26", "#F6A600", "#604E97", "#8DB600", "#E25822", "#A1CAF1", "#B3446C", "#654522", "#C2B280", "#DCD300", "#848482", "#F99379", "#1E1E1E"]
+
+[theme.sidebar]
+backgroundColor = "#F7F2FA"              # surface-container-low (navigation drawer)
+secondaryBackgroundColor = "#ECE6F0"     # surface-container-high
 
 [browser]
 gatherUsageStats = false
