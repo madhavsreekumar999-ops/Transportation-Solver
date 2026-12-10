@@ -12,7 +12,8 @@ solution is always feasible and always the best found so far.
 Timing: a monotonic clock (time.perf_counter) starts when ``solve`` is called and
 covers distance-matrix construction, neighbour lists, construction and local
 search. The deadline is checked inside every loop. Parsing is done before
-``solve`` and validation after it.
+``solve`` and validation after it. Since version 2.0 the search stops STOP_MARGIN
+(10 ms) before the limit so the reported elapsed time stays within it.
 """
 from __future__ import annotations
 
@@ -31,6 +32,13 @@ __all__ = ["solve", "DEFAULT_SETTINGS", "ALL_MOVES"]
 
 ALL_MOVES = ("2opt", "relocate", "swap")
 
+# Version 2.0 (after submission): the search stops a small safety margin before the time
+# limit, so the reported elapsed time, which includes the final bookkeeping after the
+# search, stays within the limit. Version 1 (frozen commit 9d82ee0) stopped exactly at the
+# limit and its reported time overran by up to ~0.3 ms.
+SOLVER_VERSION = "2.0"
+STOP_MARGIN = 0.010  # seconds; capped at 5 % of the limit for very short runs
+
 # Default benchmark mode: original capacity, unlimited homogeneous fleet,
 # total integer EUC_2D distance, no extra constraints.
 DEFAULT_SETTINGS = {
@@ -48,7 +56,8 @@ class _Deadline:
     __slots__ = ("t0", "limit", "hit")
 
     def __init__(self, t0: float, limit: float):
-        self.t0, self.limit, self.hit = t0, t0 + limit, False
+        margin = min(STOP_MARGIN, 0.05 * limit)
+        self.t0, self.limit, self.hit = t0, t0 + max(0.0, limit - margin), False
 
     def expired(self) -> bool:
         if not self.hit and time.perf_counter() >= self.limit:
@@ -621,6 +630,8 @@ def solve(instance: CVRPInstance, time_limit: float = DEFAULT_SETTINGS["time_lim
                   and tuple(moves) == ALL_MOVES and lns and max_vehicles is None)
     settings = {
         "mode": "scenario" if scenario is not None else ("benchmark" if is_default else "custom"),
+        "solver_version": SOLVER_VERSION,
+        "stop_margin_s": min(STOP_MARGIN, 0.05 * float(time_limit)),
         "scenario": scenario,
         "time_limit": float(time_limit), "seed": seed, "k_neighbors": int(k_neighbors),
         "moves": list(moves), "construction": "clarke_wright_savings",

@@ -46,7 +46,7 @@ def main(argv=None) -> int:
     print(f"instance         : {inst.name} ({inst.n_customers} customers, capacity {inst.capacity})")
     print(f"mode / settings  : {sol.settings['mode']} | time_limit={sol.settings['time_limit']}s "
           f"seed={sol.settings['seed']} k={sol.settings['k_neighbors']} moves={','.join(sol.settings['moves'])} "
-          f"lns={'on' if sol.settings['metaheuristic'] else 'off'}")
+          f"lns={'on' if sol.settings['metaheuristic'] else 'off'} solver=v{sol.settings['solver_version']}")
     print(f"construction     : {s['construction_objective']} (at {s['construction_time']:.3f}s)")
     print(f"total distance   : {sol.total_distance}")
     print(f"vehicles used    : {sol.vehicles_used} (lower bound {inst.min_vehicles_lb})")

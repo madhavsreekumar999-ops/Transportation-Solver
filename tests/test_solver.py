@@ -67,3 +67,16 @@ def test_lns_short_run_improves_and_respects_deadline():
     assert sol.stats["deadline_hit"] and wall < 3.5
     assert sol.total_distance <= base.total_distance
     assert sol.stats["lns"]["iterations"] > 0
+
+
+@pytest.mark.skipif(not INSTANCES, reason="instance files not present (they are not in Git)")
+@pytest.mark.parametrize("path", INSTANCES, ids=lambda p: p.name)
+def test_v2_elapsed_time_never_exceeds_limit(path):
+    # Version 2: the search stops a safety margin early, so the reported elapsed time
+    # (which includes final bookkeeping) stays within the limit.
+    inst = parse_vrp(path.read_bytes())
+    sol = solve(inst, time_limit=1.0)
+    assert sol.stats["deadline_hit"]
+    assert sol.elapsed_time <= 1.0, f"overran by {(sol.elapsed_time - 1.0) * 1000:.3f} ms"
+    assert sol.settings["solver_version"] == "2.0"
+    check(inst, sol)
