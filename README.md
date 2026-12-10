@@ -29,7 +29,7 @@ The routing algorithm was written by the group with AI assistance. The project u
 
 ---
 
-## How the solver works (`cvrp/solver.py`, version 2.0)
+## How the solver works (`cvrp/solver.py`, version 3.0)
 
 The objective is the minimum total travel distance. Each edge uses the TSPLIB EUC_2D rule `floor(sqrt(dx² + dy²) + 0.5)`, rounded per edge, and the total includes both legs to and from the depot. Every customer is served exactly once, by one vehicle, without exceeding its capacity, and every route starts and ends at the depot.
 
@@ -41,6 +41,7 @@ The objective is the minimum total travel distance. Each edge uses the TSPLIB EU
    - **Recreate:** greedy cheapest insertion in a random, demand, far-first or near-first order, skipping each position with probability 0.01 ("blinks").
    - **Acceptance:** simulated annealing whose temperature falls exponentially from 100 to 1 over the remaining time.
    - Every new best solution is polished with the local search.
+   - *Version 3.0* makes each search iteration cheaper without changing the method or its settings. Blinks are drawn as random gaps between skipped positions, which keeps the same 0.01 probability with far fewer random draws, and accepting a change no longer recomputes every route's load. This gives about 40% more iterations in the same 30 s.
 5. **Deadline:** a monotonic clock starts when `solve()` is called and covers preprocessing, construction and search. The search stops 10 ms before the limit, so the reported time stays within 30 s. The best feasible solution and the time it was found are returned.
 
 ### Benchmark mode (default)
@@ -62,27 +63,31 @@ A plan is labelled feasible only if all checks pass.
 
 ## Performance
 
-All results below are from benchmark mode (30 s, seed 42) on the group's laptop: Intel Core i7-11800H (8 cores / 16 threads), Windows 11, Python 3.15. Every plan passed the independent validator, and every run stopped at 29.99 s.
+All results are from benchmark mode (30 s, seed 42) on the group's laptop: Intel Core i7-11800H (8 cores / 16 threads), Windows 11, Python 3.15. Every plan passed the independent validator, and every run stopped at 29.99 s.
+
+### Solver 3.0: official command-line run (one instance at a time)
 
 | Instance | Customers | Capacity | Vehicles (lower bound) | Clarke–Wright | After local search | Benchmark result | Reference value | Gap |
 |---|---|---|---|---|---|---|---|---|
-| Instance_1 | 400 | 745 | 29 (29) | 68,975 | 68,540 | **66,567** | 66,154 | +0.62% |
-| Instance_2 | 410 | 216 | 19 (19) | 21,716 | 21,370 | **19,926** | 19,712 | +1.09% |
-| Instance_3 | 428 | 536 | 62 (61) | 68,622 | 68,318 | **66,036** | 65,449 | +0.90% |
+| Instance_1 | 400 | 745 | 29 (29) | 68,975 | 68,540 | **66,664** | 66,154 | +0.77% |
+| Instance_2 | 410 | 216 | 19 (19) | 21,716 | 21,370 | **19,920** | 19,712 | +1.06% |
+| Instance_3 | 428 | 536 | 62 (61) | 68,622 | 68,318 | **66,110** | 65,449 | +1.01% |
 
-- The benchmark result is from the run with the least background load (about 10% CPU from other programs). Its best plans were found at 29.0 s, 29.1 s and 23.9 s, after about 368,000, 262,000 and 470,000 search iterations.
+- The best plans were found at 26.7 s, 24.8 s and 16.0 s, after 562,834, 409,662 and 654,595 search iterations. Other programs were using about 39% of the CPU before the runs.
 - The **reference values** are best-known objective values given to the group. They are used for comparison only, and they do not appear anywhere in the solver code.
-- The construction and local-search figures are deterministic and repeat exactly on every run.
+- The Clarke–Wright and local-search figures are deterministic: they repeat exactly on every run, in both solver versions.
 
-**Run-to-run variation.** The annealing temperature follows elapsed time, so the final result depends on how fast the machine runs, even with seed 42. Four benchmark runs of the same version on the same laptop gave:
+### Solver 3.0 compared with 2.0
 
-| Instance | Range of results (4 runs) |
-|---|---|
-| Instance_1 | 66,554 – 66,656 |
-| Instance_2 | 19,926 – 20,184 |
-| Instance_3 | 65,958 – 66,517 |
+| Instance | 2.0, seed 42 | 3.0, seed 42 | 2.0, mean gap over 4 seeds | 3.0, mean gap over 4 seeds |
+|---|---|---|---|---|
+| Instance_1 | 66,592 (+0.66%) | 66,537 (+0.58%) | +0.73% | +0.61% |
+| Instance_2 | 19,946 (+1.19%) | 19,867 (+0.79%) | +2.21% | +1.97% |
+| Instance_3 | 65,958 (+0.78%) | 65,871 (+0.64%) | +1.07% | +0.99% |
 
-The highest results come from runs made while the laptop was busy with other work. On a slower machine, such as the free Streamlit Community Cloud, the app may return slightly longer plans than the CLI on a fast laptop.
+The seed-42 columns ran three instances at once, so each run had a CPU core to itself. The 4-seed means (seeds 42, 1, 2 and 3) ran 12 runs at once on 16 threads, so each run got fewer iterations than in a solo run. Both versions were measured under the same conditions in each comparison.
+
+**Run-to-run variation.** The annealing temperature follows elapsed time, so the final result depends on how fast the machine runs, even with seed 42. A single 30 s run varies by about ±0.3%. That is more than the average gain from version 3.0, so one run of 3.0 can come out worse than a lucky run of 2.0. For example, the official 3.0 runs of Instances 1 and 3 above are longer than the best 2.0 runs. Four recorded 2.0 runs ranged from 66,554 to 66,656, 19,926 to 20,184, and 65,958 to 66,517. On a slower machine, such as the free Streamlit Community Cloud, the app may return slightly longer plans than the command line on a fast laptop.
 
 ---
 
@@ -127,7 +132,7 @@ print(sol.total_distance, sol.elapsed_time, sol.time_to_best, report.status)
 .venv\Scripts\python -m pytest
 ```
 
-The suite has 94 tests when the three instance files are in the project folder. They cover the parser (key formats, node IDs, the distance rounding rule, malformed files), the validator (missing or duplicate customers, overloads, wrong totals, bad IDs and endpoints) and the solver (feasibility, default benchmark settings, the 30 s deadline and the reported elapsed time). The instance files are not in Git, so without them the tests that need them are skipped.
+The suite has 95 tests when the three instance files are in the project folder. They cover the parser (key formats, node IDs, the distance rounding rule, malformed files), the validator (missing or duplicate customers, overloads, wrong totals, bad IDs and endpoints) and the solver (feasibility, default benchmark settings, the 30 s deadline, the reported elapsed time and the blink rate of version 3.0). The instance files are not in Git, so without them the tests that need them are skipped.
 
 `scripts/instance_summary.py FILE ...` prints a summary table for `.vrp` files.
 

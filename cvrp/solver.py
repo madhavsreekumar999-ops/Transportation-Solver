@@ -36,7 +36,7 @@ ALL_MOVES = ("2opt", "relocate", "swap")
 # limit, so the reported elapsed time, which includes the final bookkeeping after the
 # search, stays within the limit. Version 1 (frozen commit 9d82ee0) stopped exactly at the
 # limit and its reported time overran by up to ~0.3 ms.
-SOLVER_VERSION = "2.0"
+SOLVER_VERSION = "3.0"
 STOP_MARGIN = 0.010  # seconds; capped at 5 % of the limit for very short runs
 
 # Default benchmark mode: original capacity, unlimited homogeneous fleet,
@@ -340,6 +340,15 @@ class _LNS:
             s += d[a][b]
         return s
 
+    def _accept(self, R, load, ro, total):
+        """Make (R, load, ro) the current solution. Loads and the route index are already up to
+        date, so they are only rebuilt when a route was emptied (v3.0)."""
+        for r in R:
+            if not r:
+                self._set_current(R, total)
+                return
+        self.R, self.load, self.route_of, self.total = R, load, ro, total
+
     def _set_current(self, R, total):
         self.R = [r for r in R if r]
         self.total = total
@@ -393,11 +402,23 @@ class _LNS:
         return removed, ruined
 
     def _recreate(self, R, load, ro, removed, fresh, route_limit=None):
-        """Greedy reinsertion. ``route_limit`` caps the number of non-empty routes
-        (fleet-size scenarios only); returns None if a customer cannot be placed."""
+        """Greedy reinsertion with blinks. ``route_limit`` caps the number of non-empty routes
+        (fleet-size scenarios only); returns None if a customer cannot be placed.
+
+        Blinks (each insertion position is skipped with probability ``blink_rate``) are drawn as
+        geometric gaps between skipped positions, which gives the same probabilities as one
+        random draw per position with far fewer draws (v3.0)."""
         d, D, q, cap, rng = self.d, self.D, self.q, self.cap, self.rng
+        rand = rng.random
         blink = self.p["blink_rate"]
-        u = rng.random()
+        log_keep = math.log(1.0 - blink) if 0.0 < blink < 1.0 else None
+
+        def gap():                                  # positions evaluated before the next blink
+            if log_keep is None:
+                return 1 << 30 if blink <= 0.0 else 0
+            return int(math.log(1.0 - rand()) / log_keep)
+
+        u = rand()
         if u < 4 / 11:
             rng.shuffle(removed)
         elif u < 8 / 11:
@@ -408,44 +429,53 @@ class _LNS:
             removed.sort(key=lambda c: d[D][c])
         cost = 0
         k_ins = self.p["insert_neighbors"]
+        nbr = self.nbr
         n_used = sum(1 for r in R if r) if route_limit is not None else 0
+        dD = d[D]
+        nxt = gap()
         for c in removed:
             qc = q[c]
-            if route_limit is None or n_used < route_limit:
-                best_cost = d[D][c] + d[c][D]      # open a new route
-            else:
-                best_cost = math.inf               # fleet limit reached: no new route
-            best_r, best_pos = -1, 0
-            cand = set()
-            for v in self.nbr[c][:k_ins]:
-                rv = ro[v]
-                if rv >= 0:
-                    cand.add(rv)
             dc = d[c]
+            if route_limit is None or n_used < route_limit:
+                best_cost = dD[c] + dc[D]           # open a new route
+            else:
+                best_cost = math.inf                # fleet limit reached: no new route
+            best_r, best_pos = -1, 0
+            cand = {ro[v] for v in nbr[c][:k_ins]}
+            cand.discard(-1)
+            room = cap - qc
             for ri in cand:
-                if load[ri] + qc > cap:
+                if load[ri] > room:
                     continue
                 r = R[ri]
                 prev = D
+                dprev = dD
                 for pos, x in enumerate(r):
-                    if rng.random() >= blink:
-                        delta = d[prev][c] + dc[x] - d[prev][x]
+                    if nxt:
+                        nxt -= 1
+                        delta = dc[prev] + dc[x] - dprev[x]
                         if delta < best_cost:
                             best_cost, best_r, best_pos = delta, ri, pos
+                    else:
+                        nxt = gap()
                     prev = x
-                if rng.random() >= blink:
-                    delta = d[prev][c] + dc[D] - d[prev][D]
+                    dprev = d[x]
+                if nxt:
+                    nxt -= 1
+                    delta = dc[prev] + dc[D] - dprev[D]
                     if delta < best_cost:
                         best_cost, best_r, best_pos = delta, ri, len(r)
+                else:
+                    nxt = gap()
             if best_r < 0:
                 if best_cost == math.inf:
-                    return None                    # cannot place c within the fleet limit
+                    return None                     # cannot place c within the fleet limit
                 R.append([c])
                 load.append(qc)
                 best_r = len(R) - 1
                 n_used += 1
             else:
-                if best_r not in fresh:           # copy-on-write: never mutate the current solution's lists
+                if best_r not in fresh:            # copy-on-write: never mutate the current solution's lists
                     R[best_r] = list(R[best_r])
                     fresh.add(best_r)
                 R[best_r].insert(best_pos, c)
@@ -498,7 +528,7 @@ class _LNS:
                     self.new_best += 1
                     self.history.append((self.t_best, ptotal))
                 else:
-                    self._set_current(R, new_total)
+                    self._accept(R, load, ro, new_total)
 
     def _eliminate_route(self):
         """Fleet scenarios only: empty one lightly loaded route and reinsert its customers

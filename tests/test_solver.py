@@ -78,5 +78,19 @@ def test_v2_elapsed_time_never_exceeds_limit(path):
     sol = solve(inst, time_limit=1.0)
     assert sol.stats["deadline_hit"]
     assert sol.elapsed_time <= 1.0, f"overran by {(sol.elapsed_time - 1.0) * 1000:.3f} ms"
-    assert sol.settings["solver_version"] == "2.0"
+    assert sol.settings["solver_version"] in ("2.0", "3.0")   # stop margin kept since v2.0
     check(inst, sol)
+
+
+def test_v3_blink_gaps_match_the_blink_rate():
+    # v3.0 draws blinks as geometric gaps; the share of skipped positions must equal blink_rate.
+    import math
+    import random
+    rng = random.Random(1)
+    b = 0.01
+    log_keep = math.log(1.0 - b)
+    kept = skipped = 0
+    while skipped < 20000:
+        kept += int(math.log(1.0 - rng.random()) / log_keep)
+        skipped += 1
+    assert abs(skipped / (kept + skipped) - b) < 0.0015

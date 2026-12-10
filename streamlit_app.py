@@ -974,7 +974,8 @@ with tab_method:
 - Time limit **{BENCH_TL:.0f} seconds** (includes all preparation), random seed **{BENCH_SEED}**, original capacity,
   unlimited identical vehicles, total distance objective, no extra constraints.
 - Results can differ slightly between computers, because a faster computer does more search steps in 30 seconds.
-- Solver version 2.0: the search stops 10 milliseconds before the limit, so the reported run time never exceeds it.
+- Solver version 3.0: the search stops 10 milliseconds before the limit, so the reported run time never exceeds it,
+  and each search step is cheaper than in version 2.0, so about 40% more steps fit into the same time.
 
 #### Checks
 - Every plan is re-checked by an **independent validator** that recomputes coverage, loads, depot rules and the
