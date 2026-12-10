@@ -116,13 +116,14 @@ def esc(x) -> str:
     return html.escape(str(x), quote=True)
 
 
-def run_with_progress(fn, time_limit: float, label: str):
-    """Run ``fn`` (a solver call) in a worker thread and show a time-based progress bar.
+def run_with_progress(fn, time_limit: float, label: str, road=None):
+    """Run ``fn`` (a solver call) in a worker thread while a small truck drives along a road.
 
-    The bar shows elapsed and remaining time against the run's time limit (the solver always
-    stops at its limit). The main thread only wakes every 0.25 s, so the solver is not
-    measurably slowed. A live best distance would need a callback inside the solver, so it is
-    not shown.
+    The truck is a CSS animation that lasts exactly the run's time limit, so it reaches the end
+    of the road when the solver stops. ``road`` is a placeholder on the app-bar road (benchmark
+    solves); without one, a small road is drawn here (scenario runs, which start further down
+    the page). Progress is also given as text (elapsed and remaining seconds), never by motion
+    alone. The main thread only wakes every 0.25 s, so the solver is not measurably slowed.
     """
     box: dict = {}
 
@@ -132,18 +133,24 @@ def run_with_progress(fn, time_limit: float, label: str):
         except Exception as exc:  # surfaced to the user below
             box["error"] = exc
 
+    mini = road is None
+    if mini:
+        road = st.empty()
+    road.html(truck_run_html(time_limit, mini=mini))
+    status = st.empty()
+    safe_label = md_escape(label)
     th = threading.Thread(target=work, daemon=True)
-    bar = st.progress(0.0, text=label)
     t0 = time.perf_counter()
     th.start()
     while th.is_alive():
         el = time.perf_counter() - t0
         left = max(time_limit - el, 0.0)
-        bar.progress(min(el / max(time_limit, 1e-9), 1.0),
-                     text=f"{label}: {el:,.0f} s elapsed, about {left:,.0f} s left (limit {time_limit:,.0f} s)")
+        status.caption(f":material/local_shipping: {safe_label}: {el:,.0f} s elapsed, about {left:,.0f} s left "
+                       f"(limit {time_limit:,.0f} s)")
         time.sleep(0.25)
     th.join()
-    bar.empty()
+    road.empty()
+    status.empty()
     if "error" in box:
         raise box["error"]
     return box["result"]
@@ -249,6 +256,25 @@ def _truck_svg(body: str) -> str:
             '<circle cx="7" cy="16.5" r="3" fill="#1D1B20"/><circle cx="25" cy="16.5" r="3" fill="#1D1B20"/></svg>')
 
 
+# The truck that drives along the road while the solver runs (light body, so it shows on the dark road).
+ROAD_TRUCK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20">'
+                  '<rect x="0" y="2" width="20" height="13" rx="2" fill="#FFFFFF"/>'
+                  '<path d="M20 6 H26 L31 11 V15 H20 Z" fill="#D0BCFF"/>'
+                  '<rect x="22" y="7.5" width="4" height="3.5" fill="#4F378B"/>'
+                  '<rect x="3" y="5" width="14" height="3" rx="1.5" fill="#6750A4"/>'
+                  '<circle cx="7" cy="16.5" r="3" fill="#1D1B20" stroke="#CAC4D0" stroke-width="1"/>'
+                  '<circle cx="25" cy="16.5" r="3" fill="#1D1B20" stroke="#CAC4D0" stroke-width="1"/></svg>')
+ROAD_TRUCK_SRC = "data:image/svg+xml;base64," + base64.b64encode(ROAD_TRUCK_SVG.encode()).decode()
+
+
+def truck_run_html(time_limit: float, mini: bool = False) -> str:
+    """Fixed template: the truck animation lasts exactly the time limit (a number, formatted here)."""
+    img = (f'<img class="md-road-truck" src="{ROAD_TRUCK_SRC}" style="animation-duration:{float(time_limit):.2f}s" '
+           f'alt="Solving: the truck reaches the end of the road when the {float(time_limit):.0f} s time limit is up">')
+    run = f'<div class="md-road-run">{img}</div>'
+    return f'<div class="md-mini-road">{run}</div>' if mini else run
+
+
 HERO_IMG = svg_img(HERO_SVG, "md-hero", "Illustration: a truck leaving the depot on a road towards delivery stops")
 TRUCK_ICON_SVG = svg_img(_truck_svg(M3["secondary"]), "md-fleet-truck")
 TRUCK_ICON_SEL = svg_img(_truck_svg(M3["primary"]), "md-fleet-truck")
@@ -288,28 +314,21 @@ def dispatch_card_html(v: int, stops: int, load: int, capacity: int, distance: i
 
 
 # ----------------------------------------------------------------------------- charts
-def _span(inst) -> float:
-    xs = [c[0] for c in inst.coords.values()]
-    ys = [c[1] for c in inst.coords.values()]
-    return max(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
-
-
 def add_depot(fig, inst):
-    """Depot as a warehouse-style marker (our own simple shape: a building with a roof and an amber door)
-    plus a 'Depot' label, drawn above the routes."""
+    """Depot as a small warehouse-style marker of FIXED screen size (Plotly markers and text are sized
+    in pixels, so it stays small at every zoom level): a dark square body, a roof glyph placed just
+    above it, an amber door, and a 'Depot' label."""
     x, y = inst.coords[inst.depot]
-    w = 0.022 * _span(inst)
-    h = w * 0.9
-    fig.add_shape(type="path", layer="above", fillcolor=DEPOT_COLOR, line=dict(color="#FFFFFF", width=1.5),
-                  path=f"M {x-w} {y-h} L {x+w} {y-h} L {x+w} {y+0.25*h} L {x} {y+h} L {x-w} {y+0.25*h} Z")
-    fig.add_shape(type="rect", layer="above", fillcolor=M3["signal_amber"], line=dict(width=0),
-                  x0=x - 0.35 * w, x1=x + 0.35 * w, y0=y - h, y1=y - 0.1 * h)
-    fig.add_annotation(x=x, y=y + h, yanchor="bottom", text="<b>Depot</b>", showarrow=False,
-                       font=dict(size=12, color=M3["on_tertiary_container"]), bgcolor=M3["tertiary_container"],
-                       bordercolor=M3["tertiary"], borderwidth=1, borderpad=2)
-    fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", name="Depot", showlegend=False,
-                             marker=dict(size=24, color="rgba(0,0,0,0)"),
-                             hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
+    fig.add_trace(go.Scatter(                       # body + roof (text sits a fixed few pixels above)
+        x=[x], y=[y], mode="markers+text", name="Depot", showlegend=False,
+        marker=dict(symbol="square", size=11, color=DEPOT_COLOR, line=dict(color="#FFFFFF", width=1)),
+        text=["▲"], textposition="top center", textfont=dict(size=13, color=DEPOT_COLOR),
+        hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", hoverinfo="skip", showlegend=False,   # door
+                             marker=dict(symbol="square", size=4, color=M3["signal_amber"])))
+    fig.add_annotation(x=x, y=y, yshift=26, text="<b>Depot</b>", showarrow=False,
+                       font=dict(size=11, color=M3["on_tertiary_container"]), bgcolor=M3["tertiary_container"],
+                       bordercolor=M3["tertiary"], borderwidth=1, borderpad=1)
 
 
 def _arrows(xs, ys):
@@ -499,6 +518,8 @@ with st.container(key="appbar", horizontal=True, vertical_alignment="center", ga
         st.html('<span class="md-appbar-sub">Delivery route planning for capacity-limited vehicles '
                 'from one depot</span>')
     chip_slot = st.container(key="modechip", width="content")
+    with st.container(key="roadslot"):          # laid over the road at the bottom of the app bar
+        road_slot = st.empty()
 
 
 def show_mode_chip(scenario_mode: bool):
@@ -554,7 +575,7 @@ inst = ss["instance"]
 
 if run_clicked:
     try:
-        sol = run_with_progress(lambda: solve(inst), BENCH_TL, "Solving (benchmark)")
+        sol = run_with_progress(lambda: solve(inst), BENCH_TL, "Solving (benchmark)", road=road_slot)
         rep = validate_solution(inst, sol.routes, sol.total_distance)
         sol.feasible = rep.feasible
         ss["bench"] = (sol, rep)
