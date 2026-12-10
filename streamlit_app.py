@@ -12,8 +12,10 @@ through html.escape. Text from the uploaded file is shown only as plain text
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
+import math
 import re
 import threading
 import time
@@ -35,10 +37,30 @@ st.html(Path(__file__).parent / "assets" / "m3_theme.css")       # the one stati
 BENCH_TL = DEFAULT_SETTINGS["time_limit"]
 BENCH_SEED = DEFAULT_SETTINGS["seed"]
 
-# M3 baseline light colour roles used in charts (same values as assets/m3_theme.css)
-M3 = {"primary": "#6750A4", "secondary": "#625B71", "tertiary": "#7D5260", "on_surface": "#1D1B20",
+# M3 colour roles used in charts and HTML templates (same values as assets/m3_theme.css). The scheme is
+# the M3 baseline, with the tertiary roles set to a high-visibility amber (road signage) accent.
+M3 = {"primary": "#6750A4", "primary_container": "#EADDFF", "secondary": "#625B71",
+      "secondary_container": "#E8DEF8", "tertiary": "#8B5000", "tertiary_container": "#FFDDB8",
+      "on_tertiary_container": "#2D1600", "signal_amber": "#FFB300", "on_surface": "#1D1B20",
       "on_surface_variant": "#49454F", "outline_variant": "#CAC4D0", "surface_variant": "#E7E0EC",
-      "grid": "#ECE6F0", "success": "#386A20", "error": "#B3261E"}
+      "grid": "#ECE6F0", "success": "#386A20", "success_container": "#B8F397", "error": "#B3261E",
+      "error_container": "#F9DEDC"}
+
+
+def util_status(load: int, capacity: int) -> dict:
+    """Utilization cue for one vehicle: green when healthy, amber above 95% or below 50%, error colour
+    only for a capacity breach. Every cue also carries a text label and a symbol (never colour alone)."""
+    u = 100.0 * load / capacity
+    if load > capacity:
+        return {"u": u, "kind": "breach", "label": "Over capacity", "sym": "✗",
+                "bar": M3["error"], "bg": M3["error_container"]}
+    if u > 95:
+        return {"u": u, "kind": "amber", "label": "Near full", "sym": "▲",
+                "bar": M3["tertiary"], "bg": M3["tertiary_container"]}
+    if u < 50:
+        return {"u": u, "kind": "amber", "label": "Under-used", "sym": "▼",
+                "bar": M3["tertiary"], "bg": M3["tertiary_container"]}
+    return {"u": u, "kind": "ok", "label": "Healthy", "sym": "✓", "bar": M3["success"], "bg": "#DCF5C8"}
 # 20 distinguishable route colours (Kelly's colours of maximum contrast, white and black left out)
 ROUTE_COLORS = ["#0067A5", "#F38400", "#008856", "#BE0032", "#875692", "#882D17", "#E68FAC", "#2B3D26",
                 "#F6A600", "#604E97", "#8DB600", "#E25822", "#A1CAF1", "#B3446C", "#654522", "#C2B280",
@@ -86,6 +108,10 @@ def md_escape(text: str) -> str:
     return _MD_SPECIAL.sub(r"\\\1", str(text))
 
 
+def stops_text(n) -> str:
+    return f"{int(n)} stop" + ("" if int(n) == 1 else "s")
+
+
 def esc(x) -> str:
     return html.escape(str(x), quote=True)
 
@@ -126,10 +152,10 @@ def run_with_progress(fn, time_limit: float, label: str):
 def route_rows(inst, sol, rep):
     rows = []
     for i, (r, chk) in enumerate(zip(sol.routes, rep.routes), start=1):
-        util = 100.0 * chk.load / inst.capacity
-        flag = "▲ Near full (over 95%)" if util > 95 else ("▼ Under-used (under 50%)" if util < 50 else "OK")
+        stt = util_status(chk.load, inst.capacity)
         rows.append({"Vehicle": i, "Stops": chk.customers, "Distance": chk.distance, "Load": chk.load,
-                     "Capacity": inst.capacity, "Utilization %": round(util, 1), "Flag": flag,
+                     "Capacity": inst.capacity, "Utilization %": round(stt["u"], 1),
+                     "Flag": f"{stt['sym']} {stt['label']}",
                      "Visit sequence": " → ".join(map(str, r))})
     return pd.DataFrame(rows)
 
@@ -151,7 +177,7 @@ def route_color(i: int) -> str:
 # ----------------------------------------------------------------------------- fixed HTML templates
 def route_key_html(n_routes: int, highlight: int | None = None) -> str:
     """Colour key shown ABOVE a route map (the map keeps the full width). Integers only."""
-    items = ['<span class="md-key-item"><span class="md-key-depot">&#9733;</span>Depot</span>']
+    items = [f'<span class="md-key-item">{DEPOT_KEY_ICON}Depot</span>']
     for i in range(1, n_routes + 1):
         col = M3["primary"] if highlight == i else (DIM_COLOR if highlight else route_color(i))
         items.append(f'<span class="md-key-item"><span class="md-key-swatch" style="background:{esc(col)}">'
@@ -172,10 +198,138 @@ def step_card_html(num: int, title: str, body: str) -> str:
             f'<p class="md-card-body">{esc(body)}</p>')
 
 
+# Our own simple shapes (no copied artwork): a depot building, a road with lane markings, a truck and pins.
+HERO_SVG = """
+<svg viewBox="0 0 800 190" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="800" height="190" rx="16" fill="#EADDFF"/>
+  <circle cx="700" cy="44" r="22" fill="#FFDDB8"/>
+  <path d="M0 120 Q200 96 400 118 T800 112 L800 190 L0 190 Z" fill="#E8DEF8"/>
+  <g>
+    <rect x="40" y="70" width="150" height="70" fill="#4A4458"/>
+    <polygon points="30,72 115,30 200,72" fill="#625B71"/>
+    <rect x="62" y="96" width="44" height="44" fill="#FFB300"/>
+    <line x1="62" y1="107" x2="106" y2="107" stroke="#8B5000" stroke-width="3"/>
+    <line x1="62" y1="118" x2="106" y2="118" stroke="#8B5000" stroke-width="3"/>
+    <line x1="62" y1="129" x2="106" y2="129" stroke="#8B5000" stroke-width="3"/>
+    <rect x="124" y="90" width="48" height="18" fill="#EADDFF"/>
+    <text x="148" y="103" font-family="Roboto, Arial, sans-serif" font-size="11" font-weight="700" fill="#21005D" text-anchor="middle">DEPOT</text>
+  </g>
+  <rect x="0" y="146" width="800" height="30" fill="#3B3A40"/>
+  <line x1="0" y1="161" x2="800" y2="161" stroke="#FFB300" stroke-width="4" stroke-dasharray="28 18"/>
+  <g transform="translate(330 104)">
+    <rect x="0" y="0" width="98" height="46" rx="4" fill="#6750A4"/>
+    <rect x="10" y="10" width="78" height="6" rx="3" fill="#EADDFF"/>
+    <path d="M98 12 L126 12 L142 30 L142 46 L98 46 Z" fill="#4F378B"/>
+    <rect x="106" y="17" width="20" height="13" rx="2" fill="#D0BCFF"/>
+    <rect x="138" y="36" width="6" height="5" fill="#FFB300"/>
+    <circle cx="26" cy="48" r="10" fill="#1D1B20"/><circle cx="26" cy="48" r="4" fill="#CAC4D0"/>
+    <circle cx="118" cy="48" r="10" fill="#1D1B20"/><circle cx="118" cy="48" r="4" fill="#CAC4D0"/>
+  </g>
+  <g fill="#8B5000">
+    <path d="M560 96 a14 14 0 1 1 28 0 c0 12 -14 26 -14 26 s-14 -14 -14 -26z"/>
+    <path d="M640 84 a12 12 0 1 1 24 0 c0 10 -12 22 -12 22 s-12 -12 -12 -22z"/>
+    <path d="M722 100 a12 12 0 1 1 24 0 c0 10 -12 22 -12 22 s-12 -12 -12 -22z"/>
+  </g>
+  <g fill="#FFFFFF"><circle cx="574" cy="96" r="5"/><circle cx="652" cy="84" r="4.5"/><circle cx="734" cy="100" r="4.5"/></g>
+  <path d="M440 132 C500 128 520 112 560 120 S640 104 652 108 S710 124 734 124" fill="none" stroke="#6750A4" stroke-width="3" stroke-dasharray="6 6"/>
+</svg>
+"""
+
+def svg_img(svg: str, cls: str, alt: str = "") -> str:
+    """Static SVG shown as an <img> data URI (Streamlit's HTML sanitizer removes inline <svg>)."""
+    b64 = base64.b64encode(svg.strip().encode()).decode()
+    return f'<img class="{esc(cls)}" alt="{esc(alt)}" src="data:image/svg+xml;base64,{b64}">'
+
+
+def _truck_svg(body: str) -> str:
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20">'
+            f'<rect x="0" y="2" width="20" height="13" rx="2" fill="{body}"/>'
+            f'<path d="M20 6 H26 L31 11 V15 H20 Z" fill="{body}"/>'
+            '<rect x="22" y="7.5" width="4" height="3.5" fill="#FFFFFF"/>'
+            '<circle cx="7" cy="16.5" r="3" fill="#1D1B20"/><circle cx="25" cy="16.5" r="3" fill="#1D1B20"/></svg>')
+
+
+HERO_IMG = svg_img(HERO_SVG, "md-hero", "Illustration: a truck leaving the depot on a road towards delivery stops")
+TRUCK_ICON_SVG = svg_img(_truck_svg(M3["secondary"]), "md-fleet-truck")
+TRUCK_ICON_SEL = svg_img(_truck_svg(M3["primary"]), "md-fleet-truck")
+DEPOT_KEY_ICON = svg_img('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">'
+                         '<path d="M0 12 V4.5 L6 0 L12 4.5 V12 Z" fill="#1D1B20"/>'
+                         '<rect x="4" y="7" width="4" height="5" fill="#FFB300"/></svg>', "md-key-house")
+
+
+def fleet_strip_html(rows: list[tuple[int, int, int]], capacity: int, selected: int | None) -> str:
+    """One small truck per vehicle with a fill bar (load as a share of capacity). Integers only."""
+    tiles = []
+    for v, load, stops in rows:
+        s = util_status(load, capacity)
+        sel = " md-fleet-sel" if selected == v else ""
+        tiles.append(
+            f'<div class="md-fleet-tile md-fleet-{esc(s["kind"])}{sel}" title="Vehicle {int(v)}: load {int(load)} '
+            f'of {int(capacity)} ({s["u"]:.0f}%), {stops_text(stops)}, {esc(s["label"])}">'
+            f'{TRUCK_ICON_SEL if selected == v else TRUCK_ICON_SVG}<div class="md-fleet-num">{int(v)}</div>'
+            f'<div class="md-fleet-bar"><span style="width:{min(s["u"], 100):.1f}%;background:{esc(s["bar"])}"></span></div>'
+            f'<div class="md-fleet-pct">{esc(s["sym"])} {s["u"]:.0f}%</div></div>')
+    return f'<div class="md-fleet">{"".join(tiles)}</div>'
+
+
+def dispatch_card_html(v: int, stops: int, load: int, capacity: int, distance: int, depot: int) -> str:
+    """Dispatch card for one route. Integers only; every value is escaped anyway."""
+    s = util_status(load, capacity)
+    return (
+        f'<div class="md-disp-head"><span class="md-disp-veh">{TRUCK_ICON_SEL} Vehicle {int(v)}</span>'
+        f'<span class="md-disp-flag md-disp-{esc(s["kind"])}">{esc(s["sym"])} {esc(s["label"])}</span></div>'
+        f'<div class="md-disp-grid">'
+        f'<div><span class="md-disp-k">Stops</span><span class="md-disp-v">{int(stops)}</span></div>'
+        f'<div><span class="md-disp-k">Distance</span><span class="md-disp-v">{int(distance):,}</span></div>'
+        f'<div><span class="md-disp-k">Load / capacity</span><span class="md-disp-v">{int(load):,} / {int(capacity):,}</span></div>'
+        f'</div>'
+        f'<div class="md-fleet-bar md-disp-bar"><span style="width:{min(s["u"], 100):.1f}%;background:{esc(s["bar"])}"></span></div>'
+        f'<div class="md-disp-foot">{s["u"]:.0f}% of capacity · starts and ends at the depot (node {int(depot)})</div>')
+
+
 # ----------------------------------------------------------------------------- charts
-def route_map(inst, routes, title="", highlight: int | None = None, height=620):
-    """Interactive map, one trace per route, equal x and y scale. The highlighted route is drawn
-    in the primary colour on top; the others turn grey. The colour key is route_key_html()."""
+def _span(inst) -> float:
+    xs = [c[0] for c in inst.coords.values()]
+    ys = [c[1] for c in inst.coords.values()]
+    return max(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
+
+
+def add_depot(fig, inst):
+    """Depot as a warehouse-style marker (our own simple shape: a building with a roof and an amber door)
+    plus a 'Depot' label, drawn above the routes."""
+    x, y = inst.coords[inst.depot]
+    w = 0.022 * _span(inst)
+    h = w * 0.9
+    fig.add_shape(type="path", layer="above", fillcolor=DEPOT_COLOR, line=dict(color="#FFFFFF", width=1.5),
+                  path=f"M {x-w} {y-h} L {x+w} {y-h} L {x+w} {y+0.25*h} L {x} {y+h} L {x-w} {y+0.25*h} Z")
+    fig.add_shape(type="rect", layer="above", fillcolor=M3["signal_amber"], line=dict(width=0),
+                  x0=x - 0.35 * w, x1=x + 0.35 * w, y0=y - h, y1=y - 0.1 * h)
+    fig.add_annotation(x=x, y=y + h, yanchor="bottom", text="<b>Depot</b>", showarrow=False,
+                       font=dict(size=12, color=M3["on_tertiary_container"]), bgcolor=M3["tertiary_container"],
+                       bordercolor=M3["tertiary"], borderwidth=1, borderpad=2)
+    fig.add_trace(go.Scatter(x=[x], y=[y], mode="markers", name="Depot", showlegend=False,
+                             marker=dict(size=24, color="rgba(0,0,0,0)"),
+                             hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
+
+
+def _arrows(xs, ys):
+    """Leg midpoints and headings (degrees clockwise from up) for direction arrows."""
+    mx, my, ang = [], [], []
+    for a in range(len(xs) - 1):
+        dx, dy = xs[a + 1] - xs[a], ys[a + 1] - ys[a]
+        if dx == 0 and dy == 0:
+            continue
+        mx.append((xs[a] + xs[a + 1]) / 2)
+        my.append((ys[a] + ys[a + 1]) / 2)
+        ang.append(math.degrees(math.atan2(dx, dy)))
+    return mx, my, ang
+
+
+def route_map(inst, routes, title="", highlight: int | None = None, height=620, play=False):
+    """Interactive map, equal x and y scale. Each route is a line with direction arrows; customers are
+    small pins; the depot is a warehouse marker. The highlighted route is drawn in the primary colour on
+    top with its stop numbers, the others turn grey. With play=True a Play button moves a truck marker
+    along the highlighted route. The colour key is route_key_html()."""
     fig = go.Figure()
     xy = inst.coords
     order = [i for i in range(1, len(routes) + 1) if i != highlight] + ([highlight] if highlight else [])
@@ -188,22 +342,49 @@ def route_map(inst, routes, title="", highlight: int | None = None, height=620):
         col = M3["primary"] if hl else (DIM_COLOR if dim else route_color(i))
         stops = r[1:-1]
         fig.add_trace(go.Scatter(
-            x=xs, y=ys, mode="lines+markers+text" if hl else "lines+markers",
-            name=f"Vehicle {i}",
-            line=dict(color=col, width=4 if hl else (1 if dim else 2)),
-            marker=dict(size=9 if hl else 5, color=col),
-            text=[""] + [str(k) for k in range(1, len(stops) + 1)] + [""] if hl else None,
+            x=xs, y=ys, mode="lines", name=f"Vehicle {i}", hoverinfo="skip",
+            line=dict(color=col, width=4 if hl else (1 if dim else 2)), opacity=0.6 if dim else 1.0))
+        mx, my, ang = _arrows(xs, ys)
+        fig.add_trace(go.Scatter(
+            x=mx, y=my, mode="markers", hoverinfo="skip", showlegend=False,
+            marker=dict(symbol="arrow", size=13 if hl else 10, angle=ang, color=col, line=dict(width=0)),
+            opacity=0.5 if dim else 1.0))
+        fig.add_trace(go.Scatter(          # customers on this route: small pins
+            x=xs[1:-1], y=ys[1:-1], mode="markers+text" if hl else "markers", name=f"Vehicle {i} stops",
+            marker=dict(size=10 if hl else 6, color=col, line=dict(color="#FFFFFF", width=1)),
+            text=[str(k) for k in range(1, len(stops) + 1)] if hl else None,
             textposition="top center", textfont=dict(size=12, color=M3["on_surface"]),
-            customdata=[[n, inst.demands[n]] for n in r],
-            hovertemplate=f"Vehicle {i}<br>node %{{customdata[0]}} · demand %{{customdata[1]}}<extra></extra>",
-            opacity=0.6 if dim else 1.0,
-        ))
-    dx, dy = xy[inst.depot]
-    fig.add_trace(go.Scatter(x=[dx], y=[dy], mode="markers", name="Depot",
-                             marker=dict(symbol="star", size=22, color=DEPOT_COLOR, line=dict(width=2, color="white")),
-                             hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
-    fig.update_layout(title=title or None, height=height, margin=dict(l=10, r=10, t=40 if title else 10, b=10),
-                      showlegend=False)
+            customdata=[[k, n, inst.demands[n]] for k, n in enumerate(stops, start=1)],
+            hovertemplate=f"Vehicle {i} · stop %{{customdata[0]}}<br>node %{{customdata[1]}} · "
+                          f"load at stop %{{customdata[2]}}<extra></extra>",
+            opacity=0.6 if dim else 1.0))
+    add_depot(fig, inst)
+    if play and highlight:
+        r = routes[highlight - 1]
+        pts = [xy[n] for n in r]
+        path = []                                       # 4 steps per leg for a smooth, light animation
+        for a in range(len(pts) - 1):
+            for t in range(4):
+                path.append((pts[a][0] + (pts[a + 1][0] - pts[a][0]) * t / 4,
+                             pts[a][1] + (pts[a + 1][1] - pts[a][1]) * t / 4))
+        path.append(pts[-1])
+        truck_idx = len(fig.data)
+        fig.add_trace(go.Scatter(x=[path[0][0]], y=[path[0][1]], mode="markers", name="Truck",
+                                 hoverinfo="skip", showlegend=False,
+                                 marker=dict(symbol="square", size=16, color=M3["signal_amber"],
+                                             line=dict(color=M3["on_surface"], width=2))))
+        fig.frames = [go.Frame(data=[go.Scatter(x=[px], y=[py])], traces=[truck_idx], name=str(f))
+                      for f, (px, py) in enumerate(path)]
+        fig.update_layout(updatemenus=[dict(
+            type="buttons", direction="left", x=0, y=1.0, xanchor="left", yanchor="bottom", pad=dict(t=0, b=6),
+            bgcolor=M3["primary_container"], bordercolor=M3["primary"], font=dict(color="#21005D"),
+            buttons=[dict(label="▶ Play route", method="animate",
+                          args=[None, dict(frame=dict(duration=90, redraw=False), fromcurrent=False,
+                                           transition=dict(duration=0), mode="immediate")]),
+                     dict(label="❚❚ Pause", method="animate",
+                          args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])])])
+    top = 40 if (title or (play and highlight)) else 10
+    fig.update_layout(title=title or None, height=height, margin=dict(l=10, r=10, t=top, b=10), showlegend=False)
     fig.update_yaxes(scaleanchor="x", scaleratio=1)        # equal x and y scale
     return fig
 
@@ -212,16 +393,12 @@ def customers_map(inst):
     fig = go.Figure()
     cs = inst.customers
     fig.add_trace(go.Scatter(x=[inst.coords[c][0] for c in cs], y=[inst.coords[c][1] for c in cs],
-                             mode="markers", name="Customers",
-                             marker=dict(size=6, color=M3["primary"], opacity=0.75),
+                             mode="markers", name="Customers (stops)",
+                             marker=dict(size=8, color=M3["primary"], line=dict(color="#FFFFFF", width=1)),
                              customdata=[[c, inst.demands[c]] for c in cs],
                              hovertemplate="node %{customdata[0]} · demand %{customdata[1]}<extra></extra>"))
-    dx, dy = inst.coords[inst.depot]
-    fig.add_trace(go.Scatter(x=[dx], y=[dy], mode="markers", name="Depot",
-                             marker=dict(symbol="star", size=22, color=DEPOT_COLOR, line=dict(width=2, color="white")),
-                             hovertemplate=f"Depot (node {inst.depot})<extra></extra>"))
-    fig.update_layout(height=560, margin=dict(l=10, r=10, t=10, b=10),
-                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom"))
+    add_depot(fig, inst)
+    fig.update_layout(height=560, margin=dict(l=10, r=10, t=10, b=10), showlegend=False)
     fig.update_yaxes(scaleanchor="x", scaleratio=1)
     return fig
 
@@ -335,6 +512,7 @@ def show_mode_chip(scenario_mode: bool):
 # ----------------------------------------------------------------------------- first-run screen
 if upload is None:
     show_mode_chip(False)
+    st.html(HERO_IMG)
     st.markdown("#### Get started in three steps")
     steps = [("Upload a .vrp file", "Open the side panel (on a phone, tap » at the top left) and choose a "
                                     "route-problem file."),
@@ -407,7 +585,7 @@ NO_PLAN = "No plan yet. Click **Solve (benchmark)** in the side panel (on a phon
 # ----------------------------------------------------------------------------- Overview
 with tab_over:
     if bench is None:
-        st.info(NO_PLAN + " Below are the depot (★) and the customers.", icon=":material/info:")
+        st.info(NO_PLAN + " Below are the depot and the customers' stops.", icon=":material/info:")
         show_chart(customers_map(inst), key="map_customers")
     else:
         sol, rep = bench
@@ -420,23 +598,49 @@ with tab_over:
         else:
             st.error("**The plan did not pass the feasibility check**, so it must not be used: " +
                      "; ".join(v.message for v in rep.violations[:3]), icon=":material/error:")
+        fs = util_status(inst.total_demand, k["vehicles"] * inst.capacity) if k["vehicles"] else None
         c = st.columns(3) + st.columns(2)          # two rows: readable on laptops and phones
-        c[0].metric("Total distance (map units)", fmt_int(k["distance"]),
-                    help="All route lengths added up, trips to and from the depot included.")
-        c[1].metric("Vehicles used", f"{k['vehicles']}",
-                    help=f"One vehicle per route. At least {inst.min_vehicles_lb} are needed for the total demand.")
-        c[2].metric("Average fill", fmt_pct(k["util"]),
-                    help="Total demand ÷ total capacity of the vehicles used.")
-        c[3].metric("Feasible", "✓ Yes" if rep.feasible else "✗ No",
-                    help="Independent check: every customer served once, no vehicle overloaded, "
-                         "all routes start and end at the depot.")
-        c[4].metric("Run time", f"{sol.elapsed_time:,.1f} s",
-                    help=f"Limit {BENCH_TL:.0f} s. The best plan was found after {sol.time_to_best:,.1f} s.")
-        st.markdown("###### Map of all routes")
-        st.html(route_key_html(len(sol.routes)))
-        show_chart(route_map(inst, sol.routes), key="map_overview")
-        st.caption("Hover over a line to see its vehicle. To highlight one vehicle and list its stops, use the "
-                   "Routes tab.")
+        with c[0], st.container(key="kpi_distance"):
+            st.metric(":material/route: Total distance", f"{fmt_int(k['distance'])}",
+                      help="All route lengths added up, trips to and from the depot included, in the file's "
+                           "coordinate units (map units).")
+            st.caption("map units")
+        with c[1], st.container(key="kpi_vehicles"):
+            st.metric(":material/local_shipping: Vehicles used", f"{k['vehicles']}",
+                      help=f"One vehicle per route. At least {inst.min_vehicles_lb} are needed for the total demand.")
+            st.caption(f"lower bound {inst.min_vehicles_lb}")
+        with c[2], st.container(key="kpi_fill_ok" if fs and fs["kind"] == "ok" else "kpi_fill_warn"):
+            st.metric(":material/inventory_2: Average utilization", fmt_pct(k["util"]),
+                      help="Total load ÷ total capacity of the vehicles used. Green 50–95%, amber above 95% "
+                           "(near full) or below 50% (under-used).")
+            st.caption(f"{fs['sym']} {fs['label'].lower()}" if fs else "")
+        with c[3], st.container(key="kpi_feas_ok" if rep.feasible else "kpi_feas_bad"):
+            st.metric((":material/verified: Feasibility" if rep.feasible else ":material/error: Feasibility"),
+                      "✓ Feasible" if rep.feasible else "✗ Not feasible",
+                      help="Independent check: every customer served once, no vehicle over capacity, "
+                           "all routes start and end at the depot.")
+            st.caption("passed every check" if rep.feasible else "do not use this plan")
+        with c[4], st.container(key="kpi_time"):
+            st.metric(":material/timer: Run time", f"{sol.elapsed_time:,.1f} s",
+                      help=f"Limit {BENCH_TL:.0f} s. The best plan was found after {sol.time_to_best:,.1f} s.")
+            st.caption(f"best plan found at {sol.time_to_best:,.1f} s")
+
+        st.markdown("###### :material/local_shipping: Fleet")
+        loads = [(i, chk.load, chk.customers) for i, chk in enumerate(rep.routes, start=1)]
+        fleet_labels = ["None (show all routes)"] + [
+            f"Vehicle {v}: {stops_text(st_)}, load {ld:,} of {inst.capacity:,} ({100 * ld / inst.capacity:.0f}%)"
+            for v, ld, st_ in loads]
+        fpick = st.selectbox("Select a vehicle to highlight its route on the map", fleet_labels, key="fleet_pick")
+        fhl = None if fpick == fleet_labels[0] else fleet_labels.index(fpick)
+        st.html(fleet_strip_html(loads, inst.capacity, fhl))
+        st.caption("Each truck is one vehicle; its bar is the load as a share of capacity. "
+                   "✓ green = healthy, ▲ amber = near full (over 95%), ▼ amber = under-used (under 50%), "
+                   "✗ red = over capacity.")
+        st.markdown("###### :material/map: Map of all routes")
+        st.html(route_key_html(len(sol.routes), highlight=fhl))
+        show_chart(route_map(inst, sol.routes, highlight=fhl), key="map_overview")
+        st.caption("Arrows show the driving direction. Hover over a stop to see its vehicle and load. "
+                   "The Routes tab has a dispatch card for every vehicle and can play a route.")
         with st.expander("Glossary", icon=":material/menu_book:"):
             st.markdown(
                 "- **Capacity utilization (fill):** how much of a vehicle's capacity its deliveries use. "
@@ -456,13 +660,13 @@ with tab_routes:
         sol, rep = bench
         df = route_rows(inst, sol, rep)
         labels = ["All routes (none highlighted)"] + [
-            f"Vehicle {v}: {s} stops, {u:.0f}% full"
+            f"Vehicle {v}: {stops_text(s)}, {u:.0f}% full"
             for v, s, u in zip(df["Vehicle"], df["Stops"], df["Utilization %"])]
-        pick = st.selectbox("Choose a vehicle to highlight on the map and list its stops", labels,
+        pick = st.selectbox("Choose a vehicle to highlight its route on the map and list its stops", labels,
                             key="route_pick")
         hl = None if pick == labels[0] else labels.index(pick)
         st.html(route_key_html(len(sol.routes), highlight=hl))
-        show_chart(route_map(inst, sol.routes, highlight=hl), key="map_routes")
+        show_chart(route_map(inst, sol.routes, highlight=hl, play=hl is not None), key="map_routes")
         if hl is not None:
             r = sol.routes[hl - 1]
             stops = r[1:-1]
@@ -470,36 +674,50 @@ with tab_routes:
             seq = []
             for n_, node in enumerate(stops, start=1):
                 load += inst.demands[node]
-                seq.append({"Stop": n_, "Customer (node ID)": node, "Demand": inst.demands[node],
-                            "Delivered so far": load})
+                seq.append({"Stop": n_, "Customer node": node, "Load delivered here": inst.demands[node],
+                            "Load delivered so far": load})
             chk = rep.routes[hl - 1]
             st.markdown(f"###### Stop order for vehicle {hl}")
-            st.caption(f"Starts and ends at the depot (node {inst.depot}). {len(stops)} stops, load "
-                       f"{chk.load:,} of {inst.capacity:,}, distance {chk.distance:,} map units.")
+            st.caption(f"Press ▶ Play route on the map to watch the truck drive it. Starts and ends at the depot "
+                       f"(node {inst.depot}). {stops_text(len(stops))}, load {chk.load:,} of {inst.capacity:,}, "
+                       f"distance {chk.distance:,} map units.")
             st.dataframe(pd.DataFrame(seq), hide_index=True, width="stretch", height=min(38 + 35 * len(seq), 360))
 
-        st.markdown("###### All routes")
-        n_full = int((df["Utilization %"] > 95).sum())
-        n_low = int((df["Utilization %"] < 50).sum())
+        n_full = int(df["Flag"].str.contains("Near full").sum())
+        n_low = int(df["Flag"].str.contains("Under-used").sum())
+        st.markdown("###### :material/assignment: Dispatch cards")
         st.caption(f"{len(df)} routes · {n_full} near full (▲ over 95%) · {n_low} under-used (▼ under 50%). "
-                   "Click a column header to sort.")
+                   "Distances are in map units.")
+        for i, (r, chk) in enumerate(zip(sol.routes, rep.routes), start=1):
+            if (i - 1) % 3 == 0:            # one row of three cards at a time, so phones list 1, 2, 3 ...
+                cols = st.columns(3)
+            with cols[(i - 1) % 3], st.container(key=f"dispatch_{i}"):
+                st.html(dispatch_card_html(i, chk.customers, chk.load, inst.capacity, chk.distance, inst.depot))
+                with st.expander(f"Stop sequence ({stops_text(chk.customers)})", icon=":material/format_list_numbered:"):
+                    st.text("Depot → " + " → ".join(f"{k}. node {n}" for k, n in enumerate(r[1:-1], start=1))
+                            + " → Depot")
 
-        def shade(row):
-            u = row["Utilization %"]
-            colr = ("background-color: #FFD8E4" if u > 95 else ("background-color: #EADDFF" if u < 50 else ""))
-            return [colr] * len(row)
+        with st.expander("Table view of all routes (sortable)", icon=":material/table:"):
+            def shade(row):
+                stt = row["Flag"]
+                colr = (f"background-color: {M3['error_container']}" if stt.startswith("✗") else
+                        f"background-color: {M3['tertiary_container']}" if stt.startswith(("▲", "▼")) else
+                        "background-color: #DCF5C8")
+                return [colr if c == "Flag" else "" for c in row.index]
 
-        st.dataframe(
-            df.style.apply(shade, axis=1).format({"Distance": "{:,}", "Load": "{:,}", "Capacity": "{:,}"}),
-            hide_index=True, width="stretch",
-            column_config={
-                "Utilization %": st.column_config.ProgressColumn("Utilization", min_value=0, max_value=100,
-                                                                 format="%.1f%%", help="Load ÷ capacity"),
-                "Distance": st.column_config.NumberColumn("Distance (map units)"),
-                "Flag": st.column_config.TextColumn("Flag", help="▲ over 95% full · ▼ under 50% full"),
-                "Visit sequence": st.column_config.TextColumn("Visit sequence (node IDs, depot first and last)",
-                                                              width="large"),
-            })
+            st.dataframe(
+                df.style.apply(shade, axis=1).format({"Distance": "{:,}", "Load": "{:,}", "Capacity": "{:,}"}),
+                hide_index=True, width="stretch",
+                column_config={
+                    "Utilization %": st.column_config.ProgressColumn("Utilization", min_value=0, max_value=100,
+                                                                     format="%.1f%%", help="Load ÷ capacity"),
+                    "Distance": st.column_config.NumberColumn("Distance (map units)"),
+                    "Flag": st.column_config.TextColumn("Load status",
+                                                        help="✓ healthy · ▲ over 95% full · ▼ under 50% full · "
+                                                             "✗ over capacity"),
+                    "Visit sequence": st.column_config.TextColumn("Route (node IDs, depot first and last)",
+                                                                  width="large"),
+                })
         st.download_button("Download route list (CSV, one row per vehicle)", df.to_csv(index=False).encode(),
                            file_name=f"{inst.name}_benchmark_routes.csv", mime="text/csv",
                            icon=":material/download:")
@@ -665,7 +883,8 @@ with tab_scen:
             hide_index=True, width="stretch",
             column_order=["Name", "Status", "Distance", "Δ Distance %", "Vehicles", "Δ Vehicles", "Cost",
                           "Δ Cost %", "Avg fill %", "Type", "Conditions"],
-            column_config={"Distance": st.column_config.Column("Distance (map units)")})
+            column_config={"Distance": st.column_config.Column("Distance (map units)"),
+                           "Avg fill %": st.column_config.Column("Average utilization")})
         st.caption("Changes versus the benchmark: ▼ green = lower, ▲ red = higher, ● = no change. Costs use the "
                    "assumptions above. All scenario figures are solver estimates, not guarantees.")
 

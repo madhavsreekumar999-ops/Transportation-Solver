@@ -1,5 +1,6 @@
 # Theme only. No secrets in this file.
-# Material Design 3 baseline light scheme (seed #6750A4), mapped to Streamlit theme settings.
+# Material Design 3 baseline light scheme (seed #6750A4), mapped to Streamlit theme settings, with the
+# tertiary roles set to a high-visibility amber (road signage) accent.
 # The same colour roles are defined as CSS variables in assets/m3_theme.css.
 [theme]
 base = "light"
@@ -21,6 +22,15 @@ greenTextColor = "#042100"               # extended on-success-container
 violetColor = "#6750A4"                  # primary
 violetBackgroundColor = "#EADDFF"        # primary-container
 violetTextColor = "#21005D"              # on-primary-container
+orangeColor = "#8B5000"                  # tertiary (amber)
+orangeBackgroundColor = "#FFDDB8"        # tertiary-container
+orangeTextColor = "#2D1600"              # on-tertiary-container
+yellowColor = "#8B5000"                  # tertiary (amber): warnings
+yellowBackgroundColor = "#FFDDB8"        # tertiary-container
+yellowTextColor = "#2D1600"              # on-tertiary-container
+blueColor = "#625B71"                    # secondary: info messages
+blueBackgroundColor = "#E8DEF8"          # secondary-container
+blueTextColor = "#1D192B"                # on-secondary-container
 font = "Roboto:https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap"
 headingFont = "Roboto"
 baseFontSize = 16                        # body-large
