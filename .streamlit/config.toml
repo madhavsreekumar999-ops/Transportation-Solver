@@ -1,0 +1,11 @@
+# Theme only. No secrets in this file.
+[theme]
+base = "light"
+primaryColor = "#2F6FB0"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6FA"
+textColor = "#1F2933"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

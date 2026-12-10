@@ -82,7 +82,10 @@ def _is_int(x: Any) -> bool:
 
 def validate_solution(instance: CVRPInstance,
                       routes: Sequence[Sequence[Any]],
-                      reported_total: Any) -> ValidationReport:
+                      reported_total: Any,
+                      max_vehicles: Optional[int] = None) -> ValidationReport:
+    """Check a solution against ``instance``. ``max_vehicles`` (scenarios only) adds a
+    fleet-size check; for the benchmark it is None (unlimited fleet)."""
     depot = instance.depot
     coords = instance.coords
     demands = instance.demands
@@ -164,6 +167,10 @@ def validate_solution(instance: CVRPInstance,
         V.append(Violation("DUPLICATE_VISIT",
                            f"{len(dups)} customer(s) visited more than once, e.g. "
                            + ", ".join(f"{c} x{visits[c]}" for c in dups[:10]) + "."))
+
+    if max_vehicles is not None and rep.vehicles_used > max_vehicles:
+        V.append(Violation("FLEET_LIMIT",
+                           f"{rep.vehicles_used} vehicles used; the fleet limit is {max_vehicles}."))
 
     rep.recomputed_total = total
     if total is None:

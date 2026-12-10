@@ -24,6 +24,7 @@ class Solution:
     settings: Dict[str, Any] = field(default_factory=dict)  # seed, time limit, capacity, mode, ...
     history: List[Tuple[float, int]] = field(default_factory=list)  # (time s, objective) improvements
     feasible: Optional[bool] = None           # set from the independent validator, not by the solver
+    stats: Dict[str, Any] = field(default_factory=dict)  # solver diagnostics (construction objective, move counts, ...)
 
     @property
     def vehicles_used(self) -> int:
