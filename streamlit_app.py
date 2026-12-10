@@ -142,9 +142,13 @@ def run_with_progress(fn, time_limit: float, label: str, road=None):
     th = threading.Thread(target=work, daemon=True)
     t0 = time.perf_counter()
     th.start()
+    synced = 0.0
     while th.is_alive():
         el = time.perf_counter() - t0
         left = max(time_limit - el, 0.0)
+        if el - synced >= 1.0:          # re-sync the truck each second (browsers pause animations in hidden tabs)
+            road.html(truck_run_html(time_limit, mini=mini, elapsed=el))
+            synced = el
         status.caption(f":material/local_shipping: {safe_label}: {el:,.0f} s elapsed, about {left:,.0f} s left "
                        f"(limit {time_limit:,.0f} s)")
         time.sleep(0.25)
@@ -267,9 +271,11 @@ ROAD_TRUCK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 20">'
 ROAD_TRUCK_SRC = "data:image/svg+xml;base64," + base64.b64encode(ROAD_TRUCK_SVG.encode()).decode()
 
 
-def truck_run_html(time_limit: float, mini: bool = False) -> str:
-    """Fixed template: the truck animation lasts exactly the time limit (a number, formatted here)."""
-    img = (f'<img class="md-road-truck" src="{ROAD_TRUCK_SRC}" style="animation-duration:{float(time_limit):.2f}s" '
+def truck_run_html(time_limit: float, mini: bool = False, elapsed: float = 0.0) -> str:
+    """Fixed template: the truck animation lasts exactly the time limit; a negative delay of the elapsed
+    time places it where it should be now (numbers only, formatted here)."""
+    img = (f'<img class="md-road-truck" src="{ROAD_TRUCK_SRC}" style="animation-duration:{float(time_limit):.2f}s;'
+           f'animation-delay:-{max(float(elapsed), 0.0):.2f}s" '
            f'alt="Solving: the truck reaches the end of the road when the {float(time_limit):.0f} s time limit is up">')
     run = f'<div class="md-road-run">{img}</div>'
     return f'<div class="md-mini-road">{run}</div>' if mini else run
